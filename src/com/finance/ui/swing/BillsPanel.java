@@ -37,7 +37,7 @@ public class BillsPanel extends JPanel implements MainFrame.Refreshable {
     public BillsPanel(MainFrame frame, Services s, User me) {
         this.frame = frame; this.s = s; this.me = me;
         setOpaque(false);
-        setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+        setLayout(new GridBagLayout());
         table = new JTable(model);
         // 让账户/分类下拉框显示名称而不是对象地址
         accountBox.setRenderer(new DefaultListCellRenderer() {
@@ -64,19 +64,19 @@ public class BillsPanel extends JPanel implements MainFrame.Refreshable {
 
     private void buildUI() {
         JLabel title = Theme.title("收支记账");
-        title.setAlignmentX(LEFT_ALIGNMENT);
         JLabel sub = Theme.sub("录入收入与支出，查询历史单据，作废可追溯冲销");
-        sub.setAlignmentX(LEFT_ALIGNMENT);
-        add(title); add(Box.createVerticalStrut(4)); add(sub); add(Box.createVerticalStrut(18));
+        JPanel pageHeader = new JPanel(new BorderLayout(0, 4));
+        pageHeader.setOpaque(false);
+        pageHeader.add(title, BorderLayout.NORTH);
+        pageHeader.add(sub, BorderLayout.CENTER);
+        addPageSection(pageHeader, 0, 10);
 
-        JPanel top = new JPanel(new GridLayout(1, 2, 16, 0));
-        top.setOpaque(false);
-        top.setMaximumSize(new Dimension(2000, 400));
-        top.setAlignmentX(LEFT_ALIGNMENT);
-        top.add(buildEntryCard());
-        top.add(buildQueryCard());
-        add(top);
-        add(Box.createVerticalStrut(16));
+        JPanel entry = buildEntryCard();
+        entry.setMaximumSize(new Dimension(2000, 350));
+        addPageSection(entry, 1, 14);
+        JPanel query = buildQueryCard();
+        query.setMaximumSize(new Dimension(2000, 300));
+        addPageSection(query, 2, 14);
 
         Theme.Card tableCard = new Theme.Card();
         tableCard.setLayout(new BorderLayout(0, 12));
@@ -112,55 +112,78 @@ public class BillsPanel extends JPanel implements MainFrame.Refreshable {
         sp.setBorder(BorderFactory.createEmptyBorder());
         sp.getViewport().setBackground(Color.WHITE);
         tableCard.add(sp, BorderLayout.CENTER);
-        tableCard.setPreferredSize(new Dimension(700, 330));
+        tableCard.setPreferredSize(new Dimension(1400, 360));
         tableCard.setMaximumSize(new Dimension(2000, 420));
-        tableCard.setAlignmentX(LEFT_ALIGNMENT);
-        add(tableCard);
+        addPageSection(tableCard, 3, 0);
+    }
+
+    private void addPageSection(Component component, int row, int bottomGap) {
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.gridy = row;
+        c.weightx = 1;
+        c.weighty = row == 3 ? 1 : 0;
+        c.fill = row == 3 ? GridBagConstraints.BOTH : GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.NORTHWEST;
+        c.insets = new Insets(row == 0 ? 0 : 4, 0, bottomGap, 0);
+        add(component, c);
     }
 
     private JPanel buildEntryCard() {
         Theme.Card card = new Theme.Card();
-        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.add(Theme.h2("录入单据"));
-        card.add(Box.createVerticalStrut(14));
+        card.setLayout(new BorderLayout(0, 16));
+        JPanel header = new JPanel(new BorderLayout());
+        header.setOpaque(false);
+        header.add(Theme.h2("录入单据"), BorderLayout.WEST);
+        JLabel tip = Theme.sub("选择收入或支出，填写信息后即可入账");
+        header.add(tip, BorderLayout.EAST);
+        card.add(header, BorderLayout.NORTH);
 
-        // 方向切换
-        JPanel dirRow = new JPanel(new GridLayout(1, 2, 8, 0));
-        dirRow.setOpaque(false);
-        Theme.Button incomeBtn = new Theme.Button("录入收入", Theme.BtnStyle.SUCCESS);
-        Theme.Button expenseBtn = new Theme.Button("录入支出", Theme.BtnStyle.PRIMARY);
-        incomeBtn.setPreferredSize(new Dimension(140, 34));
-        expenseBtn.setPreferredSize(new Dimension(140, 34));
+        JPanel form = new JPanel(new GridBagLayout());
+        form.setOpaque(false);
+        addFormCell(form, fieldBlock("公司账户", accountBox), 0, 0, 1);
+        addFormCell(form, fieldBlock("分类", categoryBox), 1, 0, 1);
+        addFormCell(form, fieldBlock("金额（元）", amountField), 0, 1, 1);
+        addFormCell(form, fieldBlock("往来方", partnerField), 1, 1, 1);
+        addFormCell(form, fieldBlock("备注（可选）", remarkField), 0, 2, 2);
+        customRow = fieldBlock("其他类型说明", customField);
+        addFormCell(form, customRow, 0, 3, 2);
+        card.add(form, BorderLayout.CENTER);
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        actions.setOpaque(false);
+        Theme.Button incomeBtn = new Theme.Button("＋ 录入收入", Theme.BtnStyle.SUCCESS);
+        Theme.Button expenseBtn = new Theme.Button("－ 录入支出", Theme.BtnStyle.PRIMARY);
+        incomeBtn.setPreferredSize(new Dimension(150, 40));
+        expenseBtn.setPreferredSize(new Dimension(150, 40));
         incomeBtn.addActionListener(e -> submit(Direction.INCOME));
         expenseBtn.addActionListener(e -> submit(Direction.EXPENSE));
-        dirRow.add(incomeBtn); dirRow.add(expenseBtn);
-        card.add(dirRow);
-        card.add(Box.createVerticalStrut(14));
-
-        card.add(formRow("公司账户", accountBox));
-        card.add(Box.createVerticalStrut(8));
-        card.add(formRow("分类", categoryBox));
-        card.add(Box.createVerticalStrut(8));
-        card.add(formRow("金额", amountField));
-        card.add(Box.createVerticalStrut(8));
-        card.add(formRow("往来方", partnerField));
-        card.add(Box.createVerticalStrut(8));
-        card.add(formRow("备注（可选）", remarkField));
-
-        // 「其他类型说明」：仅在选择「其他」分类时显示
-        customRow = new JPanel();
-        customRow.setLayout(new BoxLayout(customRow, BoxLayout.Y_AXIS));
-        customRow.setOpaque(false);
-        customRow.setAlignmentX(LEFT_ALIGNMENT);
-        customRow.add(Box.createVerticalStrut(8));
-        customRow.add(formRow("其他类型说明", customField));
-        JLabel hint = Theme.sub("已选「其他」，请补充说明（会拼进备注）");
-        hint.setAlignmentX(LEFT_ALIGNMENT);
-        customRow.add(Box.createVerticalStrut(4));
-        customRow.add(hint);
-        card.add(customRow);
+        actions.add(incomeBtn);
+        actions.add(expenseBtn);
+        card.add(actions, BorderLayout.SOUTH);
         updateCustomRow();
         return card;
+    }
+
+    private JPanel fieldBlock(String label, JComponent input) {
+        JPanel block = new JPanel(new BorderLayout(0, 5));
+        block.setOpaque(false);
+        block.setAlignmentX(CENTER_ALIGNMENT);
+        block.add(Theme.sub(label), BorderLayout.NORTH);
+        block.add(input, BorderLayout.CENTER);
+        input.setPreferredSize(new Dimension(240, 36));
+        return block;
+    }
+
+    private void addFormCell(JPanel form, JComponent component, int x, int y, int span) {
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = x;
+        c.gridy = y;
+        c.gridwidth = span;
+        c.weightx = span == 2 ? 1.0 : 0.5;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.insets = new Insets(0, x == 0 ? 0 : 10, 10, x == 0 && span == 1 ? 10 : 0);
+        form.add(component, c);
     }
 
     /** 根据当前分类是否「其他」显示/隐藏补充说明区。 */
@@ -176,28 +199,27 @@ public class BillsPanel extends JPanel implements MainFrame.Refreshable {
 
     private JPanel buildQueryCard() {
         Theme.Card card = new Theme.Card();
-        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.add(Theme.h2("查询筛选"));
-        card.add(Box.createVerticalStrut(14));
-        JPanel row1 = new JPanel(new GridLayout(1, 2, 8, 0));
-        row1.setOpaque(false);
-        row1.add(labeled("开始日期", fromField));
-        row1.add(labeled("结束日期", toField));
-        card.add(row1);
-        card.add(Box.createVerticalStrut(8));
-        card.add(labeled("状态", statusBox));
-        card.add(Box.createVerticalStrut(8));
-        card.add(labeled("往来方（含即命中）", partnerKw));
-        card.add(Box.createVerticalStrut(8));
-        card.add(labeled("账户", filterAccountBox));
-        card.add(Box.createVerticalStrut(16));
+        card.setLayout(new BorderLayout(0, 14));
+        JPanel header = new JPanel(new BorderLayout());
+        header.setOpaque(false);
+        header.add(Theme.h2("筛选单据"), BorderLayout.WEST);
+        header.add(Theme.sub("可组合日期、状态、往来方和账户条件"), BorderLayout.EAST);
+        card.add(header, BorderLayout.NORTH);
+        JPanel fields = new JPanel(new GridLayout(2, 3, 14, 10));
+        fields.setOpaque(false);
+        fields.add(fieldBlock("开始日期", fromField));
+        fields.add(fieldBlock("结束日期", toField));
+        fields.add(fieldBlock("状态", statusBox));
+        fields.add(fieldBlock("往来方", partnerKw));
+        fields.add(fieldBlock("账户", filterAccountBox));
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        actions.setOpaque(false);
         Theme.Button queryBtn = new Theme.Button("查询单据", Theme.BtnStyle.PRIMARY);
-        queryBtn.setAlignmentX(LEFT_ALIGNMENT);
-        queryBtn.setPreferredSize(new Dimension(120, 36));
-        queryBtn.setMaximumSize(new Dimension(120, 36));
+        queryBtn.setPreferredSize(new Dimension(130, 38));
         queryBtn.addActionListener(e -> runQuery());
-        card.add(queryBtn);
-        card.add(Box.createGlue());
+        actions.add(queryBtn);
+        card.add(fields, BorderLayout.CENTER);
+        card.add(actions, BorderLayout.SOUTH);
         return card;
     }
 
@@ -319,6 +341,7 @@ public class BillsPanel extends JPanel implements MainFrame.Refreshable {
         runQuery();
     }
 }
+
 
 
 
