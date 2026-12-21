@@ -53,6 +53,12 @@ public class UserService {
             }
             throw new AuthException("用户名或密码错误");
         }
+        if (PasswordUtil.isLegacy(user.getPasswordHash())) {
+            String previous = user.getPasswordHash();
+            String upgraded = PasswordUtil.hash(rawPassword);
+            uow.commitOrRollback("升级密码摘要 " + user.getId(),
+                    () -> user.setPasswordHash(upgraded), () -> user.setPasswordHash(previous));
+        }
         loginGuard.recordSuccess(name);
         return user;
     }
@@ -82,13 +88,14 @@ public class UserService {
 
     /** 管理员新增用户，可指定角色。 */
     public User createUserByAdmin(User operator, String username, String rawPassword, Role role) {
-        Permissions.requireAdmin(operator);
+        uow.requireAdmin(operator);
         return createUser(username, rawPassword, role);
     }
 
     /** 创建用户（落盘由 UnitOfWork 统一负责）。 */
     private User createUser(String username, String rawPassword, Role role) {
         String name = username == null ? "" : username.trim();
+        LedgerRules.text(name, true);
         if (name.isEmpty()) {
             throw new BizException("用户名不能为空");
         }
@@ -97,6 +104,10 @@ public class UserService {
         }
         if (userDao.findByUsername(name).isPresent()) {
             throw new BizException("用户名已存在：" + name);
+        }
+        // 旧单据用用户名标记归属，注销后也不得把旧单据交给同名新用户。
+        if (uow.getStore().getBills().values().stream().anyMatch(b -> name.equals(b.getCreatedBy()))) {
+            throw new BizException("该用户名关联历史单据，请换一个用户名");
         }
         User user = new User(IdGenerator.newId("U"), name, PasswordUtil.hash(rawPassword), role);
         uow.commitOrRollback("创建用户",
@@ -107,7 +118,7 @@ public class UserService {
 
     /** 修改角色（仅管理员）。系统必须至少保留一名管理员。 */
     public void changeRole(User operator, String userId, Role newRole) {
-        Permissions.requireAdmin(operator);
+        uow.requireAdmin(operator);
         User target = userDao.findById(userId)
                 .orElseThrow(() -> new BizException("用户不存在：" + userId));
         if (target.getRole() == newRole) {
@@ -116,6 +127,7 @@ public class UserService {
         if (target.getRole() == Role.ADMIN && countAdmins() <= 1) {
             throw new BizException("系统至少需要保留一名管理员");
         }
+        if (operator.getId().equals(userId)) throw new BizException("不能修改自己的管理员角色");
         Role oldRole = target.getRole();
         uow.commitOrRollback("修改角色",
                 () -> target.setRole(newRole),
@@ -124,7 +136,7 @@ public class UserService {
 
     /** 删除用户（仅管理员）。不能删除自己，也不能删除最后一名管理员。 */
     public void deleteUser(User operator, String userId) {
-        Permissions.requireAdmin(operator);
+        uow.requireAdmin(operator);
         if (operator.getId().equals(userId)) {
             throw new BizException("不能删除当前登录的账号");
         }
@@ -140,7 +152,7 @@ public class UserService {
 
     /** 列出全部用户（仅管理员）。 */
     public List<User> listUsers(User operator) {
-        Permissions.requireAdmin(operator);
+        uow.requireAdmin(operator);
         return userDao.findAll();
     }
 
@@ -149,7 +161,7 @@ public class UserService {
      * 只能重置普通用户，管理员密码须本人修改，防止管理员互相锁死。
      */
     public void resetPassword(User operator, String userId) {
-        Permissions.requireAdmin(operator);
+        uow.requireAdmin(operator);
         User target = userDao.findById(userId)
                 .orElseThrow(() -> new BizException("用户不存在：" + userId));
         if (target.getRole() == Role.ADMIN) {
@@ -169,7 +181,7 @@ public class UserService {
      * ID 精确匹配，用户名忽略大小写模糊匹配，两者任一命中即返回。
      */
     public List<User> searchUsers(User operator, String keyword) {
-        Permissions.requireAdmin(operator);
+        uow.requireAdmin(operator);
         String kw = keyword == null ? "" : keyword.trim();
         if (kw.isEmpty()) {
             return userDao.findAll();
@@ -181,9 +193,18 @@ public class UserService {
                 .collect(Collectors.toList());
     }
 
+    /** 控制台明确指定检索方式，GUI 的统一搜索框仍走两参数方法。 */
+    public List<User> searchUsers(User operator, String keyword, boolean byId) {
+        String kw = keyword == null ? "" : keyword.trim();
+        return searchUsers(operator, kw).stream()
+                .filter(u -> kw.isEmpty() || (byId ? u.getId().equalsIgnoreCase(kw)
+                        : u.getUsername().toLowerCase().contains(kw.toLowerCase())))
+                .collect(Collectors.toList());
+    }
+
     /** 修改自己的密码。 */
     public void changePassword(User operator, String oldRaw, String newRaw) {
-        Permissions.requireLogin(operator);
+        uow.requireMember(operator);
         User target = userDao.findById(operator.getId())
                 .orElseThrow(() -> new BizException("用户不存在：" + operator.getId()));
         if (oldRaw == null || !PasswordUtil.matches(oldRaw, target.getPasswordHash())) {

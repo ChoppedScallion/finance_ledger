@@ -11,7 +11,8 @@ public final class ConsoleIO {
 
     private static final Scanner SCANNER = new Scanner(System.in);
     /** 输入日期格式 yyyy.M.d（月、日不带前导零）；存储仍为标准 ISO 日期。 */
-    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("uuuu.M.d");
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("uuuu.M.d")
+            .withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     private ConsoleIO() {
     }
@@ -56,10 +57,16 @@ public final class ConsoleIO {
 
     /** 读取金额。使用字符串构造 BigDecimal，保证精度；范围由 {@link com.finance.util.Money} 统一校验。 */
     public static BigDecimal readMoney(String prompt) {
+        return readMoney(prompt, false);
+    }
+
+    public static BigDecimal readMoney(String prompt, boolean allowZero) {
         while (true) {
             String s = readLine(prompt);
             try {
-                return com.finance.util.Money.normalize(new BigDecimal(s));
+                BigDecimal value = new BigDecimal(s);
+                if (allowZero && value.signum() == 0) return BigDecimal.ZERO;
+                return com.finance.util.Money.normalize(value);
             } catch (NumberFormatException e) {
                 System.out.println("[提示] 金额格式不正确，例如 123.45");
             } catch (IllegalArgumentException e) {

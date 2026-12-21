@@ -55,6 +55,12 @@ public class BackupScheduler {
 
     /** 单次备份。异常在这里捕获，否则调度器会悄悄停止后续任务。 */
     public void backupOnce() {
+        synchronized (com.finance.util.DataFileStorage.class) {
+            copySnapshot();
+        }
+    }
+
+    private void copySnapshot() {
         try {
             if (!Files.isDirectory(sourceDir)) {
                 return;
@@ -66,6 +72,7 @@ public class BackupScheduler {
             Files.createDirectories(backupDir);
             String name = "data-" + LocalDateTime.now().format(STAMP);
             Path target = backupDir.resolve(name);
+            if (Files.exists(target)) target = backupDir.resolve(name + "-" + System.nanoTime());
             copyTree(sourceDir, target);
             lastDigest = digest;
             prune();
@@ -130,6 +137,7 @@ public class BackupScheduler {
         List<Path> dirs;
         try (Stream<Path> s = Files.list(backupDir)) {
             dirs = s.filter(Files::isDirectory)
+                    .filter(p -> p.getFileName().toString().matches("data-[0-9]{8}-[0-9]{6}(-[0-9]+)?"))
                     .sorted(Comparator.comparing(Path::getFileName))
                     .collect(Collectors.toList());
         }

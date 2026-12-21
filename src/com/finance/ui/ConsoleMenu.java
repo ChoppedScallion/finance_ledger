@@ -191,12 +191,12 @@ public class ConsoleMenu {
 
     private void addBill(User me, Direction direction) {
         Account account = pickAccount();//选择使用的公司账户
-        Category category = pickCategory();//选择交易的分类
+        Category category = pickCategory(direction);//选择交易的分类
         BigDecimal amount = ConsoleIO.readMoney("金额：");
         String partner = ConsoleIO.readLine(direction == Direction.INCOME ? "付款方：" : "收款方：");
         String remark = ConsoleIO.readLine("备注（可留空）：");
         // 选「其他」时补一段自由文本，跟着单据走，方便之后细追
-        if ("其他".equals(category.getName())) {
+        if (category.getName().startsWith("其他")) {
             String custom = ConsoleIO.readLine("其他类型说明（自由填写）：");
             if (!custom.trim().isEmpty()) {
                 remark = remark.trim().isEmpty() ? custom.trim() : remark.trim() + "；" + custom.trim();
@@ -227,8 +227,9 @@ public class ConsoleMenu {
         }
     }
 
-    private Category pickCategory() {
-        List<Category> categories = categoryService.listAll();
+    private Category pickCategory(Direction direction) {
+        List<Category> categories = categoryService.listByDirection(direction);
+        if (categories.isEmpty()) throw new BizException("没有可用的" + direction.getLabel() + "分类");
         if (categories.isEmpty()) {
             throw new BizException("没有可用的分类");
         }
@@ -305,11 +306,11 @@ public class ConsoleMenu {
         reportService.expenseByCategory(from, to).forEach((name, amount) ->
                 System.out.printf("%-10s %18s%n", name, amount.toPlainString()));
 
-        System.out.println("---------------- 历史支出 TOP 3 --------------");
-        reportService.topExpenses(3).forEach(Bill::print);
+        System.out.println("---------------- 区间支出 TOP 3 --------------");
+        reportService.top(from, to, Direction.EXPENSE, 3).forEach(Bill::print);
 
-        System.out.println("---------------- " + from.getYear() + " 年每月支出 ----------------");
-        reportService.monthlyExpense(from.getYear()).forEach((month, amount) ->
+        System.out.println("---------------- 区间每月支出 ----------------");
+        reportService.monthly(from, to, Direction.EXPENSE).forEach((month, amount) ->
                 System.out.printf("%s %18s%n", month, amount.toPlainString()));
 
         System.out.println("---------------- 余额预警 ----------------");
@@ -384,7 +385,7 @@ public class ConsoleMenu {
     private void searchUser(User me) {
         int mode = ConsoleIO.readInt("检索方式  1.按 ID  2.按用户名：", 1, 2);
         String keyword = ConsoleIO.readLine(mode == 1 ? "用户 ID：" : "用户名：");
-        printUsers(userService.searchUsers(me, keyword));
+        printUsers(userService.searchUsers(me, keyword, mode == 1));
     }
 
     private void changeMyPassword(User me) {
@@ -404,7 +405,7 @@ public class ConsoleMenu {
     private void createAccount(User me) {
         Permissions.requireAdmin(me);
         Account account = accountService.createAccount(me, ConsoleIO.readLine("账户名称："),
-                ConsoleIO.readMoney("期初余额："));
+                ConsoleIO.readMoney("期初余额：", true));
         System.out.println("[成功] 公司账户已创建：" + account.getName());
     }
 }

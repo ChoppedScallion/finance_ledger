@@ -86,7 +86,7 @@ public class App {
                     new AccountService(accountDao, uow),//uow
                     new CategoryService(categoryDao),
                     new BillService(uow, accountDao, categoryDao, billDao),//uow
-                    new ReportService(billDao, accountDao)
+                    new ReportService(billDao, accountDao, uow)
             ).start();
         } finally {
             // 4. 收尾：停调度、刷日志、放锁，顺序不能反

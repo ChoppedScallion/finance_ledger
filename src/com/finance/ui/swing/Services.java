@@ -1,6 +1,8 @@
 package com.finance.ui.swing;
 
 import com.finance.dao.*;
+import com.finance.advanced.BackupScheduler;
+import com.finance.advanced.OperationLogger;
 import com.finance.service.*;
 import com.finance.util.DataFileStorage;
 import com.finance.util.DataInit;
@@ -22,9 +24,13 @@ public final class Services {
     public final ReportService reportService;
     public final UnitOfWork uow;
     public final LedgerLock lock;
+    private final BackupScheduler backup;
+    private final OperationLogger logger;
 
     private Services(UserService us, AccountService as, CategoryService cs,
-                     BillService bs, ReportService rs, UnitOfWork uow, LedgerLock lock) {
+                     BillService bs, ReportService rs, UnitOfWork uow, LedgerLock lock, BackupScheduler backup, OperationLogger logger) {
+        this.backup = backup;
+        this.logger = logger;
         this.userService = us;
         this.accountService = as;
         this.categoryService = cs;
@@ -52,8 +58,11 @@ public final class Services {
                 store = DataInit.createDemoData();
                 storage.save(store);
             }
-            UnitOfWork uow = new UnitOfWork(store, storage,
-                    new com.finance.advanced.OperationLogger(dataDir.resolve("operation.log")));
+            BackupScheduler backup = new BackupScheduler(dataDir, backupDir);
+            backup.backupOnce();
+            backup.start();
+            OperationLogger logger = new OperationLogger(dataDir.resolve("operation.log"));
+            UnitOfWork uow = new UnitOfWork(store, storage, logger);
             UserDao userDao = new MemoryUserDao(store);
             AccountDao accountDao = new MemoryAccountDao(store);
             CategoryDao categoryDao = new MemoryCategoryDao(store);
@@ -63,8 +72,8 @@ public final class Services {
                     new AccountService(accountDao, uow),
                     new CategoryService(categoryDao),
                     new BillService(uow, accountDao, categoryDao, billDao),
-                    new ReportService(billDao, accountDao),
-                    uow, lock);
+                    new ReportService(billDao, accountDao, uow),
+                    uow, lock, backup, logger);
         } catch (IOException e) {
             try { lock.close(); } catch (IOException ignored) {}
             throw new IllegalStateException("数据文件读取失败：" + e.getMessage(), e);
@@ -72,6 +81,8 @@ public final class Services {
     }
 
     public void shutdown() {
+        backup.stop();
+        logger.flushAndStop();
         try { lock.close(); } catch (IOException ignored) {}
     }
 }

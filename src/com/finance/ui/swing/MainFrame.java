@@ -1,209 +1,162 @@
 package com.finance.ui.swing;
 
-import com.finance.entity.Role;
-import com.finance.entity.User;
-
 import javax.swing.*;
 import java.awt.*;
-import java.util.ArrayList;
-import java.util.List;
+import com.finance.entity.*;
+import static com.finance.ui.swing.Theme.*;
+import com.finance.context.UserContext;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
-/** 主窗口：左侧导航 + 顶部状态栏 + 卡片内容区。 */
-public class MainFrame extends JFrame {
+/** 各页面独立计算高度，短页填充视口，长页只允许纵向滚动。 */
+public final class MainFrame extends JFrame {
+    private static final String SETTINGS = "个人设置";
     private final Services services;
-    private final User me;
-    private final JPanel content = new ContentCards();
-    private final List<JButton> navButtons = new ArrayList<>();
-    private final JPanel navPanel = new JPanel();
-    private final JLabel topTitle = Theme.title("概览");
-    private final JLabel userLabel = Theme.label("");
-    private DashboardPanel dashboard;
+    private final JPanel nav=panel(new GridBagLayout());
+    private final Map<String,Page> pages=new LinkedHashMap<>();
+    private final ButtonGroup tabs=new ButtonGroup();
+    private final JScrollPane scroll=new JScrollPane();
+    private final BillsPanel bills;
+    private Page current;
 
-    public MainFrame(Services services, User me) {
-        this.services = services;
-        this.me = me;
-        setTitle("财务收支记账系统 · " + me.getUsername());
-        setSize(1280, 800);
-        setMinimumSize(new Dimension(900, 600));
-        setResizable(true);
-        setLocationRelativeTo(null);
-        setExtendedState(JFrame.MAXIMIZED_BOTH);
+    public MainFrame(Services s,User me) {
+        super(APP_NAME);
+        setIconImages(Artwork.windowIcons());
+        WindowCaption.install(this);
+        services=s;
+        UserContext.login(me);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
-        setContentPane(buildUI());
-        addNav("概览", "overview", "01");
-        addNav("收支记账", "bills", "02");
-        addNav("账户管理", "accounts", "03");
-        addNav("收支报表", "reports", "04");
-        if (me.getRole() == Role.ADMIN) {
-            addNav("用户管理", "users", "05");
+        JPanel root=new JPanel(new BorderLayout());
+        root.setBackground(BG);
+        JPanel bar=pad(new JPanel(new BorderLayout(20,0)),0,24);
+        bar.setPreferredSize(new Dimension(0,64));
+        JLabel brand=label(APP_NAME,17,INK,true);
+        brand.setIcon(Artwork.logo(34));
+        brand.setIconTextGap(9);
+        bar.add(brand,BorderLayout.WEST);
+        nav.setLayout(new GridLayout(1,0,3,0));
+        bar.add(across(nav,new JLabel()),BorderLayout.CENTER);
+        JToggleButton avatar=avatar(me);
+        bar.add(inline(avatar,button("退出",null,this::logout)),BorderLayout.EAST);
+        scroll.setBorder(null);
+        scroll.getViewport().setBackground(BG);
+        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        root.add(bar,BorderLayout.NORTH);
+        root.add(scroll);
+        setContentPane(root);
+        bills=new BillsPanel(s,me);
+        page("概览",new DashboardPanel(this,s,me));
+        page("收支记账",bills);
+        page("公司账户",new AccountsPanel(s,me));
+        if(me.getRole()==Role.ADMIN) {
+            page("收支报表",new ReportsPanel(s,me));
+            page("成员管理",new UsersPanel(s,me));
         }
-        addNav("个人设置", "settings", "06");
-
-        userLabel.setText(me.getUsername() + " · " + me.getRole().getLabel());
-        switchTo("overview");
+        bindPage(SETTINGS,new SettingsPanel(s,me),avatar);
+        setSize(1260,830);
+        setMinimumSize(new Dimension(900,580));
+        setLocationRelativeTo(null);
+        setExtendedState(MAXIMIZED_BOTH);
+        showPage("概览");
+    }
+    private JToggleButton avatar(User user) {
+        String name = user.getUsername().strip();
+        int first = name.isEmpty() ? '?' : Character.toUpperCase(name.codePointAt(0));
+        JToggleButton avatar = new JToggleButton(new String(Character.toChars(first))) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D a = pen(g);
+                int size = Math.min(getWidth(), getHeight());
+                if (isSelected() || hasFocus()) {
+                    a.setColor(ACCENT);
+                    a.setStroke(new BasicStroke(1.5f));
+                    a.drawOval(1, 1, size - 3, size - 3);
+                }
+                a.setColor(getModel().isRollover() || getModel().isPressed() ? ACCENT.darker() : ACCENT);
+                a.fillOval(4, 4, size - 9, size - 9);
+                a.dispose();
+                super.paintComponent(g);
+            }
+        };
+        avatar.setPreferredSize(new Dimension(44,44));
+        avatar.setBorder(BorderFactory.createEmptyBorder());
+        avatar.setContentAreaFilled(false);
+        avatar.setOpaque(false);
+        avatar.setFocusPainted(false);
+        avatar.setRolloverEnabled(true);
+        avatar.setForeground(PAPER);
+        avatar.setFont(font(16,true));
+        avatar.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        avatar.setToolTipText(SETTINGS+" · "+name+" · "+user.getRole().getLabel());
+        avatar.getAccessibleContext().setAccessibleName(SETTINGS+" "+name);
+        return avatar;
     }
 
-    private JPanel buildUI() {
-        JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(Theme.BG);
-
-        // 侧边栏
-        navPanel.setBackground(Theme.SIDEBAR);
-        navPanel.setPreferredSize(new Dimension(248, 800));
-        navPanel.setLayout(new BoxLayout(navPanel, BoxLayout.Y_AXIS));
-        navPanel.setBorder(Theme.gap(28, 12, 24, 12));
-
-        JPanel brand = new JPanel();
-        brand.setOpaque(false);
-        brand.setLayout(new BoxLayout(brand, BoxLayout.X_AXIS));
-        brand.setAlignmentX(LEFT_ALIGNMENT);
-        JLabel logo = new JLabel("F");
-        logo.setFont(new Font("Microsoft YaHei", Font.BOLD, 18));
-        logo.setForeground(Color.WHITE);
-        logo.setOpaque(true);
-        logo.setBackground(new Color(0xD3, 0x9A, 0x54));
-        logo.setHorizontalAlignment(SwingConstants.CENTER);
-        logo.setPreferredSize(new Dimension(34, 34));
-        JLabel brandText = new JLabel("  财务记账系统");
-        brandText.setFont(new Font("Microsoft YaHei", Font.BOLD, 15));
-        brandText.setForeground(Color.WHITE);
-        brand.add(logo); brand.add(brandText);
-        navPanel.add(brand);
-        navPanel.add(Box.createVerticalStrut(30));
-        JLabel navTitle = new JLabel("功能导航");
-        navTitle.setFont(Theme.F_SMALL);
-        navTitle.setForeground(new Color(0x64, 0x74, 0x8B));
-        navTitle.setAlignmentX(LEFT_ALIGNMENT);
-        navPanel.add(navTitle);
-        navPanel.add(Box.createVerticalStrut(10));
-
-        // 顶部栏
-        JPanel top = new JPanel(new BorderLayout());
-        top.setBackground(Theme.CARD);
-        top.setPreferredSize(new Dimension(0, 68));
-        top.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.LINE));
-        JPanel titleWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 28, 18));
-        titleWrap.setOpaque(false);
-        titleWrap.add(topTitle);
-        JPanel rightWrap = new JPanel(new FlowLayout(FlowLayout.RIGHT, 20, 22));
-        rightWrap.setOpaque(false);
-        rightWrap.add(userLabel);
-        JButton logout = new Theme.Button("退出登录", Theme.BtnStyle.GHOST);
-        logout.setPreferredSize(new Dimension(88, 32));
-        logout.addActionListener(e -> doLogout());
-        rightWrap.add(logout);
-        top.add(titleWrap, BorderLayout.WEST);
-        top.add(rightWrap, BorderLayout.EAST);
-
-        // 内容区
-        content.setBackground(Theme.BG);
-        content.setBorder(Theme.gap(28, 32, 28, 32));
-
-        dashboard = new DashboardPanel(this, services, me);
-        content.add(dashboard, "overview");
-        content.add(new BillsPanel(this, services, me), "bills");
-        content.add(new AccountsPanel(this, services, me), "accounts");
-        content.add(new ReportsPanel(this, services, me), "reports");
-        if (me.getRole() == Role.ADMIN) {
-            content.add(new UsersPanel(this, services, me), "users");
-        }
-        content.add(new SettingsPanel(this, services, me), "settings");
-
-        root.add(navPanel, BorderLayout.WEST);
-        root.add(top, BorderLayout.NORTH);
-        JScrollPane contentScroll = new JScrollPane(content);
-        contentScroll.setBorder(BorderFactory.createEmptyBorder());
-        contentScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        contentScroll.getViewport().setBackground(Theme.BG);
-        contentScroll.getVerticalScrollBar().setUnitIncrement(18);
-        root.add(contentScroll, BorderLayout.CENTER);
-        return root;
-    }
-
-    private void addNav(String text, String key, String icon) {
-        JButton b = new JButton("  " + icon + "     " + text);
-        b.setFont(Theme.F_NAV);
-        b.setForeground(new Color(0xCB, 0xD5, 0xE1));
-        b.setBackground(Theme.SIDEBAR);
+    private void page(String name,Page page) {
+        JToggleButton b=new JToggleButton(name){
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D a=pen(g);
+                if(isSelected() || getModel().isRollover() || hasFocus()){
+                    a.setColor(isSelected()?SOFT:BG);
+                    a.fillRoundRect(0,12,getWidth(),getHeight()-24,16,16);
+                }
+                a.dispose();
+                super.paintComponent(g);
+            }
+        };
+        b.setContentAreaFilled(false);
         b.setBorderPainted(false);
         b.setFocusPainted(false);
-        b.setHorizontalAlignment(SwingConstants.LEFT);
-        b.setMaximumSize(new Dimension(208, 48));
-        b.setPreferredSize(new Dimension(208, 48));
-        b.setAlignmentX(LEFT_ALIGNMENT);
-        b.setBorder(Theme.gap(0, 14, 0, 10));
+        b.setOpaque(false);
         b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.addActionListener(e -> switchTo(key));
-        navButtons.add(b);
-        navPanel.add(b);
-        navPanel.add(Box.createVerticalStrut(4));
+        b.setFont(font(14,true));
+        b.setForeground(MUTED);
+        pad(b,0,5);
+        b.addItemListener(e->b.setForeground(b.isSelected()?ACCENT:MUTED));
+        nav.add(b);
+        bindPage(name,page,b);
     }
-
-    /** 切换面板并同步导航高亮与标题。 */
-    public void switchTo(String key) {
-        CardLayout cl = (CardLayout) content.getLayout();
-        cl.show(content, key);
-        int idx = 0;
-        String[] keys = me.getRole() == Role.ADMIN
-                ? new String[]{"overview", "bills", "accounts", "reports", "users", "settings"}
-                : new String[]{"overview", "bills", "accounts", "reports", "settings"};
-        for (int i = 0; i < keys.length; i++) if (keys[i].equals(key)) idx = i;
-        for (int i = 0; i < navButtons.size(); i++) {
-            JButton b = navButtons.get(i);
-            if (i == idx) {
-                b.setBackground(Theme.SIDEBAR_ACTIVE);
-                b.setForeground(Color.WHITE);
-            } else {
-                b.setBackground(Theme.SIDEBAR);
-                b.setForeground(new Color(0xCB, 0xD5, 0xE1));
-            }
+    private void bindPage(String name,Page page,JToggleButton b) {
+        b.addActionListener(e->showPage(name));
+        tabs.add(b);
+        page.tab=b;
+        pages.put(name,page);
+    }
+    void showPage(String name) {
+        Page page=pages.get(name);
+        if(page==null) return;
+        current=page;
+        page.tab.setSelected(true);
+        scroll.setViewportView(page);
+        page.refresh();
+        scroll.getViewport().setViewPosition(new Point());
+        scroll.revalidate();
+    }
+    void entry(Direction direction){
+        showPage("收支记账");
+        SwingUtilities.invokeLater(()->{if(current==bills) bills.start(direction);});
+    }
+    private void logout(){
+        if(!confirm(this,"退出当前账号？")) return;
+        UserContext.logout();
+        new LoginFrame(services).setVisible(true);
+        dispose();
+    }
+    abstract static class Page extends JPanel implements Scrollable {
+        private JToggleButton tab;
+        Page() {
+            super(new BorderLayout(0,16));
+            setOpaque(false);
+            pad(this,22,28);
         }
-        String[] titles = {"总览", "收支记账", "账户管理", "收支报表",
-                me.getRole() == Role.ADMIN ? "用户管理" : "收支报表", "个人设置"};
-        topTitle.setText(key.equals("settings") ? "个人设置"
-                : key.equals("overview") ? "总览"
-                : key.equals("bills") ? "收支记账"
-                : key.equals("accounts") ? "账户管理"
-                : key.equals("reports") ? "收支报表" : "用户管理");
-        refreshAll();
-    }
-
-    /** 通知各面板刷新数据（操作后调用）。 */
-    public void refreshAll() {
-        for (Component c : content.getComponents()) {
-            if (c instanceof Refreshable) ((Refreshable) c).refresh();
+        @Override public Insets getInsets() {
+            int x=Math.max(24,(getWidth()-1376)/2);
+            return new Insets(22,x,22,x);
         }
-    }
-
-    private void doLogout() {
-        if (Theme.confirm(this, "确定退出登录吗？")) {
-            new LoginFrame(services).setVisible(true);
-            dispose();
-        }
-    }
-
-    private static class ContentCards extends JPanel implements Scrollable {
-        ContentCards() { super(new CardLayout()); }
-        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
-        @Override public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) { return 24; }
-        @Override public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) { return Math.max(visibleRect.height - 24, 24); }
-        @Override public boolean getScrollableTracksViewportWidth() { return true; }
-        @Override public boolean getScrollableTracksViewportHeight() { return false; }
-    }
-
-    /** 面板刷新接口。 */
-    public interface Refreshable {
-        void refresh();
+        abstract void refresh();
+        public boolean getScrollableTracksViewportWidth(){return true;}
+        public boolean getScrollableTracksViewportHeight(){return getParent()!=null && getParent().getHeight()>=getPreferredSize().height;}
+        public Dimension getPreferredScrollableViewportSize(){return getPreferredSize();}
+        public int getScrollableUnitIncrement(Rectangle r,int o,int d){return 26;}
+        public int getScrollableBlockIncrement(Rectangle r,int o,int d){return Math.max(26,r.height-26);}
     }
 }
-
-
-
-
-
-
-
-
-
-
-

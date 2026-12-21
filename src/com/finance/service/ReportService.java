@@ -6,8 +6,14 @@ import com.finance.entity.Account;
 import com.finance.entity.Bill;
 import com.finance.entity.BillStatus;
 import com.finance.entity.Direction;
+import com.finance.entity.User;
+import com.finance.exception.BillNotFoundException;
+import com.finance.exception.BizException;
+import com.finance.util.HtmlReportExporter;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.Comparator;
@@ -19,17 +25,61 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * 统计报表。所有账单都是公司账，全员可见；
- * 只统计「已生效」的单据（已作废的不计入）。
+ * 概览共用基础统计，完整报表和文件生成仅向本账本管理员开放。
  */
 public class ReportService {
 
     private final BillDao billDao;
     private final AccountDao accountDao;
+    private final UnitOfWork uow;
 
+    /** 兼容只使用基础统计的调用方。 */
     public ReportService(BillDao billDao, AccountDao accountDao) {
+        this(billDao, accountDao, null);
+    }
+
+    public ReportService(BillDao billDao, AccountDao accountDao, UnitOfWork uow) {
         this.billDao = billDao;
         this.accountDao = accountDao;
+        this.uow = uow;
+    }
+
+    public static final class GeneratedReport {
+        public final FinancialReport report;
+        public final Path file;
+
+        private GeneratedReport(FinancialReport report, Path file) {
+            this.report = report;
+            this.file = file;
+        }
+    }
+
+    private void requireReportAccess(User operator) {
+        if (uow == null) throw new BizException("未配置报表权限校验");
+        uow.requireAdmin(operator);
+    }
+
+    public FinancialReport previewReport(User operator, LocalDate from, LocalDate to) {
+        requireReportAccess(operator);
+        return new FinancialReport(from, to, operator.getUsername(),
+                effectiveBetween(from, to).collect(Collectors.toList()),
+                lowBalanceAccounts(FinancialReport.LOW_BALANCE));
+    }
+
+    /** 仅写报表文件，返回与文件完全相同的统计快照供界面显示。 */
+    public GeneratedReport generateReport(User operator, LocalDate from, LocalDate to) {
+        FinancialReport report = previewReport(operator, from, to);
+        Path directory = Path.of("export", "reports");
+        try {
+            return new GeneratedReport(report, HtmlReportExporter.write(report, directory));
+        } catch (IOException | SecurityException ex) {
+            throw new BizException("无法保存报表，请检查 " + directory + " 的写入权限和磁盘空间。", ex);
+        }
+    }
+
+    public Bill reportBill(User operator, String id) {
+        requireReportAccess(operator);
+        return billDao.findById(id).orElseThrow(() -> new BillNotFoundException(id));
     }
 
     /**
@@ -123,10 +173,24 @@ public class ReportService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
+    /** 只汇总区间内的生效单据，首末月可不足整月。 */
+    public Map<YearMonth, BigDecimal> monthly(LocalDate from, LocalDate to, Direction direction) {
+        return effectiveBetween(from, to).filter(b -> b.getDirection() == direction)
+                .collect(Collectors.groupingBy(b -> YearMonth.from(b.getOccurredAt()), TreeMap::new,
+                        Collectors.reducing(BigDecimal.ZERO, Bill::getAmount, BigDecimal::add)));
+    }
+
+    public List<Bill> top(LocalDate from, LocalDate to, Direction direction, int n) {
+        return effectiveBetween(from, to).filter(b -> b.getDirection() == direction)
+                .sorted(Comparator.comparing(Bill::getAmount).reversed().thenComparing(Comparator.naturalOrder()))
+                .limit(n).collect(Collectors.toList());
+    }
+
     // ================= 私有辅助 =================
 
     /** 区间内、已生效的单据流。 */
     private Stream<Bill> effectiveBetween(LocalDate from, LocalDate to) {
+        LedgerRules.dates(from, to);
         return effectiveBills()
                 .filter(b -> {
                     LocalDate d = b.getOccurredAt().toLocalDate();

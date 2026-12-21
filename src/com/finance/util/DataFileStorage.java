@@ -6,6 +6,8 @@ import com.finance.entity.Bill;
 import com.finance.entity.BillStatus;
 import com.finance.entity.Category;
 import com.finance.entity.Direction;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import com.finance.entity.ExpenseBill;
 import com.finance.entity.IncomeBill;
 import com.finance.entity.Role;
@@ -27,7 +29,7 @@ import java.util.stream.Stream;
 
 /**
  * 可读文本存储：所有数据都用 txt 落盘，便于人工查看与手改。
- * 布局：data/users.txt（账号密码，密码为 SHA-256 摘要）、data/accounts.txt（账户）、
+ * 布局：data/users.txt（账号密码，密码为 PBKDF2 摘要）、data/accounts.txt（账户）、
  * data/categories.txt（分类）、data/bills/ 下每张单据一个 txt 文件。
  * 写盘策略：先写临时文件，成功后原子替换正式文件，避免写一半损坏数据。
  */
@@ -52,24 +54,63 @@ public class DataFileStorage {
      * @throws IOException 文件损坏或格式错误
      */
     public DataStore load() throws IOException {
-        if (!Files.exists(usersFile)) {
+        if (Files.notExists(usersFile)) {
+            if (Files.exists(accountsFile) || Files.exists(categoriesFile) || Files.isRegularFile(billsDir)
+                    || (Files.isDirectory(billsDir) && hasBills()))
+                throw new IOException("已有账本缺少 users.txt，请从备份恢复");
             return null;
         }
-        DataStore store = new DataStore();
-        readUsers(store);
-        readAccounts(store);
-        readCategories(store);
-        readBills(store);
-        return store;
+        try {
+            DataStore store = new DataStore();
+            readUsers(store);
+            readAccounts(store);
+            readCategories(store);
+            readBills(store);
+            return store;
+        } catch (RuntimeException ex) {
+            throw new IOException("账本格式错误，请检查主数据和单据文件", ex);
+        }
     }
 
-    /** 保存全部数据：先写单据，再写三类主数据。写失败抛异常，由 UnitOfWork 撤销内存。 */
+    private boolean hasBills() throws IOException {
+        try (Stream<Path> files = Files.list(billsDir)) {
+            return files.anyMatch(f -> f.getFileName().toString().endsWith(".txt"));
+        }
+    }
+
+    /** 与备份共用磁盘锁。保存前记录变化文件的旧内容，普通 I/O 失败时逐个恢复。 */
     public void save(DataStore store) throws IOException {
-        writeBills(store);
-        writeUsers(store);
-        writeAccounts(store);
-        writeCategories(store);
-        store.clearDirty();
+        synchronized (DataFileStorage.class) {
+            Map<Path,String> changes = new LinkedHashMap<>();
+            changes.put(usersFile, usersText(store));
+            changes.put(accountsFile, accountsText(store));
+            changes.put(categoriesFile, categoriesText(store));
+            Files.createDirectories(billsDir);
+            for (Bill bill : store.getBills().values()) {
+                changes.put(billsDir.resolve(bill.getId() + ".txt"), billText(bill));
+            }
+            Map<Path,String> previous = new LinkedHashMap<>();
+            try {
+                for (Map.Entry<Path,String> item : changes.entrySet()) {
+                    Path file = item.getKey();
+                    String original = Files.notExists(file) ? null : Files.readString(file);
+                    if (item.getValue().equals(original)) continue;
+                    atomicWrite(file, item.getValue());
+                    previous.put(file, original);
+                }
+            } catch (IOException failure) {
+                for (Map.Entry<Path,String> item : previous.entrySet()) {
+                    try {
+                        if (item.getValue() == null) Files.deleteIfExists(item.getKey());
+                        else atomicWrite(item.getKey(), item.getValue());
+                    } catch (IOException restore) {
+                        failure.addSuppressed(restore);
+                    }
+                }
+                throw failure;
+            }
+            store.clearDirty();
+        }
     }
 
     // ================= 读取 =================
@@ -79,7 +120,9 @@ public class DataFileStorage {
         for (String line : readDataLines(usersFile)) {
             String[] f = line.split("\\|", -1);
             User u = new User(f[0], f[1], f[2], Role.valueOf(f[3]), LocalDateTime.parse(f[4]));
-            store.getUsers().put(u.getId(), u);
+            if (f.length != 5 || store.getUsers().values().stream().anyMatch(x -> x.getUsername().equals(u.getUsername()))
+                    || store.getUsers().put(u.getId(), u) != null)
+                throw new IOException("users.txt 字段或编号错误");
         }
     }
 
@@ -92,22 +135,38 @@ public class DataFileStorage {
             if (target.compareTo(a.getBalance()) != 0) {
                 a.adjustBalance(target.subtract(a.getBalance()));
             }
-            store.getAccounts().put(a.getId(), a);
+            if (f.length != 4 || store.getAccounts().put(a.getId(), a) != null)
+                throw new IOException("accounts.txt 字段或编号错误");
         }
     }
 
-    /** 逐行读分类：ID | 名称（兼容旧版带方向的三列格式，方向已废弃）。 */
+    /** 逐行读分类：ID | 名称 | 方向，兼容旧版两列。 */
     private void readCategories(DataStore store) throws IOException {
         for (String line : readDataLines(categoriesFile)) {
             String[] f = line.split("\\|", -1);
-            store.getCategories().put(f[0], new Category(f[0], f[1]));
+            Direction direction = f.length > 2 && !f[2].isEmpty()
+                    ? Direction.valueOf(f[2]) : legacyCategoryDirection(f[0], f[1]);
+            if (f.length > 3 || store.getCategories().put(f[0], new Category(f[0], f[1], direction)) != null)
+                throw new IOException("categories.txt 字段或编号错误");
         }
+        Category other = store.getCategories().get("C0007");
+        if (other != null && other.getDirection() == null && "其他".equals(other.getName())) {
+            store.getCategories().put("C0007", new Category("C0007", "其他收入", Direction.INCOME));
+            String id = store.getCategories().containsKey("C0008") ? IdGenerator.newId("C") : "C0008";
+            store.getCategories().put(id, new Category(id, "其他支出", Direction.EXPENSE));
+        }
+    }
+
+    private Direction legacyCategoryDirection(String id, String name) {
+        if ("C0001".equals(id) || "C0002".equals(id) || name.contains("收入") || "入股".equals(name)) return Direction.INCOME;
+        if (name.contains("支出") || "C0003".equals(id) || "C0004".equals(id) || "C0005".equals(id) || "C0006".equals(id)) return Direction.EXPENSE;
+        return null;
     }
 
     /** 扫描 bills 文件夹，每张单据一个 txt，并据最大单号恢复序列。 */
     private void readBills(DataStore store) throws IOException {
         if (!Files.isDirectory(billsDir)) {
-            return;
+            throw new IOException("单据目录 bills 缺失，请检查原账本");
         }
         long maxSeq = 0;
         List<Path> files;
@@ -117,10 +176,10 @@ public class DataFileStorage {
         }
         for (Path file : files) {
             Bill bill = parseBill(file, store);
-            if (bill != null) {
-                store.getBills().put(bill.getId(), bill);
-                maxSeq = Math.max(maxSeq, seqOf(bill.getId()));
-            }
+            if (!file.getFileName().toString().equals(bill.getId() + ".txt")
+                    || store.getBills().put(bill.getId(), bill) != null)
+                throw new IOException("单号与文件名不一致或重复 " + file.getFileName());
+            maxSeq = Math.max(maxSeq, seqOf(bill.getId()));
         }
         store.setBillSeq(maxSeq);
     }
@@ -129,7 +188,7 @@ public class DataFileStorage {
     private Bill parseBill(Path file, DataStore store) throws IOException {
         String id = null, direction = null, time = null, accountId = null, categoryId = null;
         String amount = null, partner = null, remark = null, createdBy = null;
-        String balanceAfter = null, status = null;
+        String balanceAfter = null, status = null, accountName = null, categoryName = null;
         try (BufferedReader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             String line;
             while ((line = r.readLine()) != null) {
@@ -143,6 +202,8 @@ public class DataFileStorage {
                     case "单号": id = v; break;
                     case "方向": direction = v; break;
                     case "时间": time = v; break;
+                    case "账户名": accountName = v; break;
+                    case "分类名": categoryName = v; break;
                     case "账户ID": accountId = v; break;
                     case "分类ID": categoryId = v; break;
                     case "金额": amount = v; break;
@@ -155,14 +216,19 @@ public class DataFileStorage {
                 }
             }
         }
-        if (id == null || direction == null || time == null || accountId == null || categoryId == null) {
-            return null;
+        if (id == null || direction == null || time == null || accountId == null || categoryId == null
+                || amount == null || createdBy == null || createdBy.isBlank()
+                || (!BillStatus.EFFECTIVE.name().equals(status) && !BillStatus.VOIDED.name().equals(status))) {
+            throw new IOException("单据字段缺失或状态异常 " + file.getFileName());
         }
         Account account = store.getAccounts().get(accountId);
         Category category = store.getCategories().get(categoryId);
-        if (account == null || category == null) {
-            return null;
-        }
+        if (account == null || category == null) throw new IOException("单据找不到账户或分类 " + id);
+        // 构造历史快照时优先使用单据上的原名称，不修改当前主数据。
+        if (accountName != null && !accountName.isBlank())
+            account = new Account(accountId, accountName, BigDecimal.ZERO);
+        if (categoryName != null && !categoryName.isBlank())
+            category = new Category(categoryId, categoryName);
         Bill bill = Direction.valueOf(direction) == Direction.INCOME
                 ? new IncomeBill(id, new BigDecimal(amount), LocalDateTime.parse(time),
                         account, category, partner, remark, createdBy)
@@ -180,7 +246,7 @@ public class DataFileStorage {
     /** 读取一个主数据文件的非空、非注释行。 */
     private List<String> readDataLines(Path file) throws IOException {
         if (!Files.exists(file)) {
-            return List.of();
+            throw new IOException("缺少主数据文件 " + file.getFileName());
         }
         List<String> lines;
         try (Stream<String> s = Files.lines(file, StandardCharsets.UTF_8)) {
@@ -188,25 +254,26 @@ public class DataFileStorage {
                     .filter(l -> !l.isEmpty() && !l.startsWith("#"))
                     .collect(Collectors.toList());
         }
+        if (lines.isEmpty()) throw new IOException("主数据为空 " + file.getFileName());
         return lines;
     }
 
     // ================= 写入 =================
 
     /** 写用户：账号密码（密码为摘要）。 */
-    private void writeUsers(DataStore store) throws IOException {
-        StringBuilder sb = new StringBuilder("# 财务收支记账系统 - 用户（密码为 SHA-256 摘要，非明文）\n");
+    private String usersText(DataStore store) {
+        StringBuilder sb = new StringBuilder("# 财务收支记账系统 - 用户（密码为 PBKDF2 摘要，非明文）\n");
         sb.append("# 字段：ID | 用户名 | 密码摘要 | 角色 | 创建时间\n");
         for (User u : store.getUsers().values()) {
             sb.append(u.getId()).append('|').append(u.getUsername()).append('|')
                     .append(u.getPasswordHash()).append('|').append(u.getRole().name()).append('|')
                     .append(u.getCreatedAt()).append('\n');
         }
-        atomicWrite(usersFile, sb.toString());
+        return sb.toString();
     }
 
     /** 写账户。 */
-    private void writeAccounts(DataStore store) throws IOException {
+    private String accountsText(DataStore store) {
         StringBuilder sb = new StringBuilder("# 财务收支记账系统 - 账户（全部为公司账户）\n");
         sb.append("# 字段：ID | 名称 | 期初余额 | 当前余额\n");
         for (Account a : store.getAccounts().values()) {
@@ -214,38 +281,21 @@ public class DataFileStorage {
                     .append(a.getInitialBalance().toPlainString()).append('|')
                     .append(a.getBalance().toPlainString()).append('\n');
         }
-        atomicWrite(accountsFile, sb.toString());
+        return sb.toString();
     }
 
     /** 写分类。 */
-    private void writeCategories(DataStore store) throws IOException {
-        StringBuilder sb = new StringBuilder("# 财务收支记账系统 - 分类（收入支出共用）\n");
-        sb.append("# 字段：ID | 名称\n");
+    private String categoriesText(DataStore store) {
+        StringBuilder sb = new StringBuilder("# 财务收支记账系统 - 分类\n");
+        sb.append("# 字段：ID | 名称 | 方向（兼容旧版两列）\n");
         for (Category c : store.getCategories().values()) {
-            sb.append(c.getId()).append('|').append(c.getName()).append('\n');
+            sb.append(c.getId()).append('|').append(c.getName()).append('|')
+                    .append(c.getDirection() == null ? "" : c.getDirection().name()).append('\n');
         }
-        atomicWrite(categoriesFile, sb.toString());
+        return sb.toString();
     }
 
-    /** 写单据：每单一个 txt；同时清理内存里已删除的多余文件。 */
-    private void writeBills(DataStore store) throws IOException {
-        Files.createDirectories(billsDir);
-        for (Bill b : store.getBills().values()) {
-            writeBill(b);
-        }
-        try (Stream<Path> s = Files.list(billsDir)) {
-            for (Path p : s.filter(x -> x.getFileName().toString().endsWith(".txt"))
-                    .collect(Collectors.toList())) {
-                String id = p.getFileName().toString().replace(".txt", "");
-                if (!store.getBills().containsKey(id)) {
-                    Files.deleteIfExists(p);
-                }
-            }
-        }
-    }
-
-    /** 单张单据落盘：key=value，可读可改。 */
-    private void writeBill(Bill b) throws IOException {
+    private String billText(Bill b) {
         StringBuilder sb = new StringBuilder();
         sb.append("单号=").append(b.getId()).append('\n');
         sb.append("类型=").append(b.getTypeName()).append('\n');
@@ -261,7 +311,7 @@ public class DataFileStorage {
         sb.append("操作人=").append(b.getCreatedBy()).append('\n');
         sb.append("余额快照=").append(b.getBalanceAfter() == null ? "" : b.getBalanceAfter().toPlainString()).append('\n');
         sb.append("状态=").append(b.getStatus().name()).append('\n');
-        atomicWrite(billsDir.resolve(b.getId() + ".txt"), sb.toString());
+        return sb.toString();
     }
 
     /** 写临时文件后原子替换，避免中途断电损坏正式文件。 */

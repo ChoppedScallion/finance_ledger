@@ -3,6 +3,7 @@ package com.finance.util;
 import com.finance.dao.DataStore;
 import com.finance.entity.Account;
 import com.finance.entity.Category;
+import com.finance.entity.Direction;
 import com.finance.entity.Role;
 import com.finance.entity.User;
 
@@ -19,8 +20,7 @@ public final class DataInit {
     }
 
     /**
-     * 构造演示数据：两张公司银行卡 + 共用粗分类。
-     * 分类只做粗分（储蓄/支出共用），细节靠单据详情追。
+     * 构造演示数据：两张公司银行卡和按收支方向划分的分类。
      */
     public static DataStore createDemoData() {
         DataStore store = new DataStore();
@@ -34,14 +34,15 @@ public final class DataInit {
         store.getAccounts().put("A0002",
                 new Account("A0002", "公司储蓄卡", new BigDecimal("20000.00")));
 
-        // 共用粗分类：储蓄（合同、入股）+ 支出（公司往来、工资、出差、日常）+ 其他
-        store.getCategories().put("C0001", new Category("C0001", "合同收入"));
-        store.getCategories().put("C0002", new Category("C0002", "入股"));
-        store.getCategories().put("C0003", new Category("C0003", "公司往来"));
-        store.getCategories().put("C0004", new Category("C0004", "工资"));
-        store.getCategories().put("C0005", new Category("C0005", "公费出差"));
-        store.getCategories().put("C0006", new Category("C0006", "日常开销"));
-        store.getCategories().put("C0007", new Category("C0007", "其他"));
+        // 分类编号保留历史顺序。
+        store.getCategories().put("C0001", new Category("C0001", "合同收入", Direction.INCOME));
+        store.getCategories().put("C0002", new Category("C0002", "入股", Direction.INCOME));
+        store.getCategories().put("C0003", new Category("C0003", "公司往来", Direction.EXPENSE));
+        store.getCategories().put("C0004", new Category("C0004", "工资", Direction.EXPENSE));
+        store.getCategories().put("C0005", new Category("C0005", "公费出差", Direction.EXPENSE));
+        store.getCategories().put("C0006", new Category("C0006", "日常开销", Direction.EXPENSE));
+        store.getCategories().put("C0007", new Category("C0007", "其他收入", Direction.INCOME));
+        store.getCategories().put("C0008", new Category("C0008", "其他支出", Direction.EXPENSE));
 
         return store;
     }

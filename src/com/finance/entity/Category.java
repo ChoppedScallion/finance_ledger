@@ -5,12 +5,13 @@ import com.finance.exception.BizException;
 import java.io.Serializable;
 import java.util.Objects;
 
-/** 分类：收入与支出共用一套粗分类，方向由单据本身决定，具体靠单据详情细追。 */
+/** 分类：方向决定可用于哪种单据。 */
 public class Category implements Serializable {
     private static final long serialVersionUID = 1L;
 
     private String id;
     private String name;
+    private Direction direction;
 
     public Category() {
     }
@@ -20,6 +21,11 @@ public class Category implements Serializable {
         setName(name);
     }
 
+    public Category(String id, String name, Direction direction) {
+        this(id, name);
+        this.direction = direction;
+    }
+
     public String getId() {
         return id;
     }
@@ -27,6 +33,10 @@ public class Category implements Serializable {
     public String getName() {
         return name;
     }
+
+    public Direction getDirection() { return direction; }
+
+    public void setDirection(Direction direction) { this.direction = direction; }
 
     public void setName(String name) {
         if (name == null || name.trim().isEmpty()) {

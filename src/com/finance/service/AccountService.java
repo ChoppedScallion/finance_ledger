@@ -32,8 +32,10 @@ public class AccountService {
 
     /** 新增公司账户（仅管理员）。账户名不可重复。 */
     public Account createAccount(User operator, String name, BigDecimal initialBalance) {
-        Permissions.requireAdmin(operator);
+        uow.requireAdmin(operator);
         String trimmed = name == null ? "" : name.trim();
+        LedgerRules.text(trimmed, true);
+        initialBalance = LedgerRules.amount(initialBalance, true);
         boolean exists = accountDao.findAll().stream()
                 .anyMatch(a -> a.getName().equals(trimmed));
         if (exists) {

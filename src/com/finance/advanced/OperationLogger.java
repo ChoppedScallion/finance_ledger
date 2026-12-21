@@ -16,6 +16,7 @@ public class OperationLogger {
     private final BlockingQueue<String> queue = new LinkedBlockingQueue<>();//BlockingQueue LinkedBlockingQueue 阻塞队列
     private final Path logFile;
     private final Thread consumer;
+    private static final String STOP = "";
 
     public OperationLogger(Path logFile) {
         //设置日志文件路径
@@ -33,7 +34,7 @@ public class OperationLogger {
 
     /** 优雅收尾：停掉后台线程前把队列里没写的日志刷完。 */
     public void flushAndStop() {
-        consumer.interrupt();
+        queue.offer(STOP);
         try {
             consumer.join(2000);
         } catch (InterruptedException e) {
@@ -48,7 +49,8 @@ public class OperationLogger {
     private void drainLoop() {
         try {
             while (!Thread.currentThread().isInterrupted()) {
-                String line = queue.take();          // 队列为空时阻塞等待
+                String line = queue.take();
+                if (STOP.equals(line)) break;          // 队列为空时阻塞等待
                 append(line);
             }
         } catch (InterruptedException e) {

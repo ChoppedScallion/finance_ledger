@@ -55,13 +55,14 @@ public class BillService {
     public Bill createBill(User operator, Direction direction, String accountId, String categoryId,
                            BigDecimal amount, String partner, String remark, LocalDateTime occurredAt) {
         // ================= 第一阶段：只校验，不修改任何状态 =================
-        Permissions.requireLogin(operator);
+        uow.requireMember(operator);
         if (direction == null) {
             throw new BizException("单据方向不能为空");
         }
-        if (amount == null || amount.signum() <= 0) {
-            throw new BizException("金额必须大于 0");
-        }
+        amount = LedgerRules.amount(amount, false);
+        if (occurredAt == null) throw new BizException("发生时间不能为空");
+        LedgerRules.text(partner, false);
+        LedgerRules.text(remark, false);
         if (partner == null || partner.trim().isEmpty()) {
             throw new BizException("往来方不能为空");
         }
@@ -69,6 +70,9 @@ public class BillService {
                 .orElseThrow(() -> new BizException("账户不存在：" + accountId));
         Category category = categoryDao.findById(categoryId)
                 .orElseThrow(() -> new BizException("分类不存在：" + categoryId));
+        if (category.getDirection() != direction) {
+            throw new BizException("所选分类与单据收支方向不匹配");
+        }
         // 收入为正，支出为负（方向决定符号）
         BigDecimal signed = direction == Direction.INCOME ? amount : amount.negate();
         BigDecimal balanceBefore = account.getBalance();
@@ -78,6 +82,7 @@ public class BillService {
         }
 
         // ================= 第二阶段：生效（改余额 + 存单据 + 写盘） =================
+        long previousSequence = uow.getStore().getBillSeq();
         Bill bill = direction == Direction.INCOME
                 ? new IncomeBill(uow.getStore().nextBillId(), amount, occurredAt,
                         account, category, partner, remark, operator.getUsername())
@@ -85,13 +90,14 @@ public class BillService {
                         account, category, partner, remark, operator.getUsername());
         bill.setBalanceAfter(balanceAfter);
 
-        uow.commitOrRollback("录入单据",
+        uow.commitOrRollback("录入单据 " + bill.getId(),
                 () -> {
                     account.adjustBalance(signed);
                     billDao.save(bill);
                 },
                 () -> {
                     billDao.remove(bill.getId());
+                    uow.getStore().setBillSeq(previousSequence);
                     account.adjustBalance(balanceBefore.subtract(account.getBalance()));
                 });
         return bill;
@@ -102,12 +108,12 @@ public class BillService {
      * 权限：管理员可作废任何单据；普通用户只能作废自己录入的单据。
      */
     public void voidBill(User operator, String billId) {
-        Permissions.requireLogin(operator);
+        uow.requireMember(operator);
         Bill bill = billDao.findById(billId).orElseThrow(() -> new BillNotFoundException(billId));
         Account account = accountDao.findById(bill.getAccountId())
                 .orElseThrow(() -> new BizException("账户不存在：" + bill.getAccountId()));
 
-        boolean isOwner = bill.getCreatedBy().equals(operator.getUsername());
+        boolean isOwner = operator.getUsername().equals(bill.getCreatedBy());
         if (operator.getRole() != Role.ADMIN && !isOwner) {
             throw new AuthException("普通用户只能作废自己录入的单据");
         }
@@ -124,7 +130,7 @@ public class BillService {
         }
 
         BigDecimal balanceBefore = account.getBalance();
-        uow.commitOrRollback("作废单据",
+        uow.commitOrRollback("作废单据 " + bill.getId(),
                 () -> {
                     account.adjustBalance(reverse);
                     bill.markVoided();
@@ -152,7 +158,8 @@ public class BillService {
      */
     public List<Bill> query(User operator, LocalDate from, LocalDate to, Direction direction,
                             BillStatus status, String partnerKeyword, String accountId) {
-        Permissions.requireLogin(operator);
+        uow.requireMember(operator);
+        LedgerRules.dates(from, to);
         String kw = partnerKeyword == null ? "" : partnerKeyword.trim().toLowerCase();
         return billDao.findAll().stream()
                 .filter(b -> direction == null || b.getDirection() == direction)

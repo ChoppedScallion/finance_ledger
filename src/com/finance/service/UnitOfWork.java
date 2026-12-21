@@ -3,6 +3,8 @@ package com.finance.service;
 import com.finance.advanced.OperationLogger;
 import com.finance.context.UserContext;
 import com.finance.dao.DataStore;
+import com.finance.entity.User;
+import com.finance.exception.AuthException;
 import com.finance.exception.BizException;
 import com.finance.util.DataFileStorage;
 
@@ -28,6 +30,18 @@ public class UnitOfWork {
         this.logger = logger;
     }
 
+    /** 桌面程序持有本账本的用户对象，删除后旧引用随即失效。 */
+    public void requireMember(User operator) {
+        Permissions.requireLogin(operator);
+        if (store.getUsers().get(operator.getId()) != operator)
+            throw new AuthException("账号已失效，请重新登录");
+    }
+
+    public void requireAdmin(User operator) {
+        requireMember(operator);
+        Permissions.requireAdmin(operator);
+    }
+
     public DataStore getStore() {
         return store;
     }
@@ -44,6 +58,8 @@ public class UnitOfWork {
             storage.save(store);
         } catch (IOException e) {
             rollback(undo);
+            if (e.getSuppressed().length > 0)
+                throw new BizException(action + "失败，部分文件恢复失败，请停止录入并核对备份", e);
             throw new BizException(action + "失败，已自动撤销（磁盘写入出错：" + e.getMessage() + "）", e);
         } catch (RuntimeException e) {
             rollback(undo);

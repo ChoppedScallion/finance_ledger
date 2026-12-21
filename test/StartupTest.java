@@ -210,12 +210,13 @@ public final class StartupTest {
         check("收入后余额 55000", b.accountService.listAll().get(0).getBalance()
                 .compareTo(new BigDecimal("55000")) == 0);
 
-        Bill expense = b.billService.createBill(admin, Direction.EXPENSE, accId, catId,
+        String expenseId = b.categoryService.listByDirection(Direction.EXPENSE).get(0).getId();
+        Bill expense = b.billService.createBill(admin, Direction.EXPENSE, accId, expenseId,
                 new BigDecimal("300"), "供应商乙", "买耗材");
         check("支出后余额 54700", b.accountService.listAll().get(0).getBalance()
                 .compareTo(new BigDecimal("54700")) == 0);
         check("单据留存快照余额", expense.getBalanceAfter().compareTo(new BigDecimal("54700")) == 0);
-        check("负金额被拒", throwsBiz(() -> b.billService.createBill(admin, Direction.EXPENSE, accId, catId,
+        check("负金额被拒", throwsBiz(() -> b.billService.createBill(admin, Direction.EXPENSE, accId, expenseId,
                 new BigDecimal("-5"), "x", "x")));
 
         b.billService.voidBill(admin, expense.getId());
@@ -325,6 +326,52 @@ public final class StartupTest {
         check("单号从断点续编 B000002", "B000002".equals(second.getId()));
     }
 
+    private static void testLedgerRules() throws Exception {
+        Bundle b = newBundle("rules");
+        User admin = b.userService.createFirstAdmin("owner", "project-admin");
+        User worker = b.userService.register("alex", "project-user");
+        String acc = b.accountService.createAccount(admin, "专项", BigDecimal.ZERO).getId();
+        check("支出不可选择收入类", throwsBiz(() -> b.billService.createBill(admin, Direction.EXPENSE,
+                "A0001", "C0001", BigDecimal.ONE, "甲", "")));
+        check("超额被服务拒绝", throwsBiz(() -> b.billService.createBill(admin, Direction.INCOME,
+                acc, "C0001", Money.MAX.add(BigDecimal.ONE), "甲", "")));
+        check("账户名拒绝分隔符", throwsBiz(() -> b.accountService.createAccount(admin, "a|b", BigDecimal.ZERO)));
+        LocalDate start = LocalDate.of(2025, 12, 31), end = start.plusDays(1);
+        check("反向日期区间被拒", throwsBiz(() -> b.billService.query(admin, end, start, null)));
+        Bill first = b.billService.createBill(worker, Direction.INCOME, acc, "C0001",
+                new BigDecimal("10.125"), "甲", "", start.atStartOfDay());
+        check("入账与余额均精确到分", first.getAmount().equals(new BigDecimal("10.13"))
+                && first.getBalanceAfter().equals(first.getAmount()));
+        Bill second = b.billService.createBill(admin, Direction.INCOME, acc, "C0001",
+                BigDecimal.valueOf(21), "乙", "", end.atStartOfDay());
+        b.billService.createBill(admin, Direction.INCOME, acc, "C0001",
+                BigDecimal.valueOf(40), "丙", "", end.plusDays(1).atStartOfDay());
+        check("普通成员不可冲销他人单据", throwsBiz(() -> b.billService.voidBill(worker, second.getId())));
+        com.finance.service.ReportService report = new com.finance.service.ReportService(
+                new com.finance.dao.MemoryBillDao(b.store), new com.finance.dao.MemoryAccountDao(b.store));
+        check("跨年统计含两端且排除区间外记录", report.monthly(start, end, Direction.INCOME).size() == 2
+                && report.top(start, end, Direction.INCOME, 1).get(0).equals(second));
+        b.billService.voidBill(admin, second.getId());
+        check("区间排行排除作废单据", report.top(start, end, Direction.INCOME, 3).equals(java.util.List.of(first)));
+        b.userService.deleteUser(admin, worker.getId());
+        check("删除后旧引用失效", throwsBiz(() -> b.billService.voidBill(worker, first.getId())));
+        check("不能重注册旧单据的录入人", throwsBiz(() -> b.userService.register("alex", "new-password")));
+
+        Path categoryFile = b.dataDir.resolve("categories.txt");
+        Files.writeString(categoryFile, "C0001|合同收入\nC0007|其他|\n");
+        Bundle migrated = reopen(b);
+        check("旧其他按方向拆分", migrated.categoryService.listByDirection(Direction.EXPENSE).get(0)
+                .getName().equals("其他支出") && migrated.categoryService.listByDirection(Direction.INCOME).size() == 2);
+        Path invalid = b.dataDir.resolve("bills/B999999.txt");
+        Files.writeString(invalid, "单号=B999999\n");
+        try {
+            reopen(b);
+            check("拒绝残缺单据", false);
+        } catch (IOException expected) {
+            check("拒绝残缺单据且保留原文件", Files.exists(invalid));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         System.out.println("==== finance-ledger-v4 启动测试 ====");
 
@@ -338,6 +385,7 @@ public final class StartupTest {
         testUserManagement();
         testBackupAndLog();
         testLockAndPersistence();
+        testLedgerRules();
 
         System.out.println("==== 结果：" + passed + " 通过 / " + failed + " 失败 ====");
         if (failed > 0) {

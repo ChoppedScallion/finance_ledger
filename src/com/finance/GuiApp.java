@@ -22,6 +22,7 @@ public class GuiApp {
                     "启动失败", JOptionPane.ERROR_MESSAGE);
             return;
         }
+        Runtime.getRuntime().addShutdownHook(new Thread(services::shutdown, "ledger-close"));
         SwingUtilities.invokeLater(() -> {
             LoginFrame login = new LoginFrame(services);
             login.setVisible(true);

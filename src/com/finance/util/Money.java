@@ -25,6 +25,9 @@ public final class Money {
         if (raw == null) {
             throw new IllegalArgumentException("金额不能为空");
         }
+        if (raw.compareTo(new BigDecimal("0.005")) < 0 || raw.compareTo(MAX.add(new BigDecimal("0.005"))) >= 0) {
+            throw new IllegalArgumentException("金额四舍五入后应在 0.01 到 99,999,999,999.99 元之间");
+        }
         BigDecimal v = raw.setScale(2, RoundingMode.HALF_UP);
         if (v.compareTo(MIN) < 0) {
             throw new IllegalArgumentException("金额必须大于 0");
