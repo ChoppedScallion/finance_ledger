@@ -1,0 +1,13 @@
+# Java build output
+out/
+*.class
+# Local ledger data and exports
+data/
+export/
+backup/
+# IntelliJ IDEA
+*.iml
+.idea/
+# Temporary files
+*.tmp
+sources.txt
