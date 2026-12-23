@@ -26,7 +26,7 @@ final class LedgerTable<T> extends JPanel {
         model = new DefaultTableModel(names,0) {
             public boolean isCellEditable(int r,int c) { return false; }
             public Class<?> getColumnClass(int i) {
-                return names[i].equals("订单金额") ? BigDecimal.class : Object.class;
+                return names[i].equals("约定金额") ? BigDecimal.class : Object.class;
             }
         };
         table=new JTable(model);
@@ -84,7 +84,15 @@ final class LedgerTable<T> extends JPanel {
     void widths(int... sizes) {
         for (int i=0;i<sizes.length;i++) table.getColumnModel().getColumn(i).setPreferredWidth(sizes[i]);
     }
-    void clear() { table.clearSelection(); model.setRowCount(0); items.clear(); cards.show(body,"empty"); }
+    void clear() {
+        table.clearSelection();
+        // 清空模型前也要清除旧的选区锚点，避免筛选后排序器继续换算已删除的行。
+        table.getSelectionModel().setAnchorSelectionIndex(-1);
+        table.getSelectionModel().setLeadSelectionIndex(-1);
+        model.setRowCount(0);
+        items.clear();
+        cards.show(body,"empty");
+    }
     void addRow(T item,Object... values) {
         items.add(item);
         model.addRow(values);

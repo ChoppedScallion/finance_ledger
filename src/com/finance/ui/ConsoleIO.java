@@ -39,7 +39,7 @@ public final class ConsoleIO {
         }
     }
     public BigDecimal amount(boolean optional) {
-        String raw=readLine(optional?"订单金额（可留空）：":"订单金额：");
+        String raw=readLine(optional?"订单约定总额（元，未确认请留空）：":"订单约定总额（元）：");
         if (raw.isEmpty() && optional) return null;
         try { return new BigDecimal(raw); }
         catch (NumberFormatException e) { throw new BizException("请填写有效金额"); }

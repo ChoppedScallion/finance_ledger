@@ -8,7 +8,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 public final class OrderReport {
-    public static final String RULE="区间按下单时间归属；已结单数 / 金额指区间内登记订单中目前已结单的部分，不是按结单时间统计。";
+    public static final String RULE="按下单日期筛选，结单数及金额取其中当前已结单的订单。约定金额含已取消、已拒单的订单，不代表实际回款。";
     public final Range range;
     public final String operator;
     public final LocalDateTime createdAt=LocalDateTime.now().withNano(0);
@@ -37,5 +37,5 @@ public final class OrderReport {
                 .sorted(Comparator.comparing((OrderAdminView v)->v.amount).reversed().thenComparing(v->v.id))
                 .limit(10).collect(Collectors.toUnmodifiableList());
     }
-    public String missingText() { return "未填金额的 "+missing+" 单未计入金额合计。"; }
+    public String missingText() { return "未填金额的 "+missing+" 单未计入约定金额合计。"; }
 }

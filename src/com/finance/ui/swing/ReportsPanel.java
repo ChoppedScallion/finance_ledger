@@ -15,10 +15,10 @@ final class ReportsPanel extends MainFrame.Page {
     private final JLabel status=sub("");
     private final JPanel totals=panel(new BorderLayout());
     private final LedgerTable<String> states=new LedgerTable<>("状态","订单数量");
-    private final LedgerTable<String> types=new LedgerTable<>("订单类型","订单数量","订单金额");
+    private final LedgerTable<String> types=new LedgerTable<>("订单类型","订单数量","约定金额");
     private final LedgerTable<String> handlers=new LedgerTable<>("处理人","处理中（含挂起）","已结单");
     private final LedgerTable<String> months=new LedgerTable<>("下单月份","新登记订单","其中已结单");
-    private final LedgerTable<String> top=new LedgerTable<>("订单号","客户","订单金额","当前状态");
+    private final LedgerTable<String> top=new LedgerTable<>("订单号","客户","约定金额","当前状态");
     private Range period=new Range(LocalDate.now().withDayOfMonth(1),LocalDate.now());
 
     ReportsPanel(Services s,User me) {
@@ -65,7 +65,7 @@ final class ReportsPanel extends MainFrame.Page {
         status.setToolTipText(null);
         totals.removeAll();
         totals.add(row(value("登记订单",String.valueOf(c.total)),value("结单率",c.rate()),
-                value("登记订单金额",money(r.total)),value("其中已结单金额",money(r.closed))));
+                value("区间订单约定金额合计",money(r.total)),value("其中已结单约定金额合计",money(r.closed))));
         states.clear();types.clear();handlers.clear();months.clear();top.clear();
         c.states.forEach((k,n)->states.addRow(k.name(),k.toString(),n));
         c.types.forEach((k,n)->types.addRow(k.name(),k.toString(),n,r.types.get(k)));

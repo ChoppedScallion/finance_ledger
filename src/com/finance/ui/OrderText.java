@@ -10,7 +10,12 @@ public final class OrderText {
     }
     public static String line(OrderPublicView v) {
         return v.id+"   "+show(v.orderTime)+"   "+v.customer+"   "+v.type+"   "+v.status+"   "+v.handler
-                +(v instanceof OrderAdminView ? "   金额 "+price((OrderAdminView)v) : "");
+                +(v instanceof OrderAdminView ? "   约定金额 "+price((OrderAdminView)v) : "");
+    }
+    private static String commercial(OrderAdminView v) {
+        if (v.amount==null) return "\n订单约定金额    未登记";
+        return "\n订单约定金额    "+price(v)+" 元\n金额依据    "+v.amountBasis()
+                +"\n最后录入    "+v.amountRecordedBy+"    "+show(v.amountRecordedAt);
     }
     public static String[] sections(OrderPublicView v) {
         String progress=v.id+"     "+v.status
@@ -24,11 +29,17 @@ public final class OrderText {
                 +(v.otherTypeDescription.isEmpty()?"":"\n补充说明    "+v.otherTypeDescription)
                 +"\n下单时间    "+show(v.orderTime)+"    登记时间    "+show(v.createdAt)
                 +"\n创建人    "+v.creator+"\n备注    "+v.remark
-                +(v instanceof OrderAdminView ? "\n订单金额    "+price((OrderAdminView)v) : "");
+                +(v instanceof OrderAdminView ? commercial((OrderAdminView)v) : "");
         StringBuilder records=new StringBuilder();
         for (OrderPublicView.Entry e:v.records)
             records.append(show(e.time)).append("    ").append(e.actor).append("    ").append(e.text).append('\n');
         return new String[]{progress,basic,records.length()==0?"暂无处理记录":records.toString(),String.join("\n",v.lines())};
+    }
+    public static String review(OrderAdminView v) {
+        return "客户    "+v.customer+"    处理人    "+v.handler
+                +"\n订单类型    "+v.type+(v.otherTypeDescription.isEmpty()?"":"    "+v.otherTypeDescription)
+                +"\n下单时间    "+show(v.orderTime)+"    备注    "+v.remark
+                +commercial(v)+"\n\n【完整操作流水】\n"+String.join("\n",v.lines());
     }
     public static String detail(OrderPublicView v) {
         String[] parts=sections(v);

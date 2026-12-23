@@ -218,7 +218,7 @@ public final class Theme {
         d.getRootPane().registerKeyboardAction(e->d.dispose(),KeyStroke.getKeyStroke("ESCAPE"),JComponent.WHEN_IN_FOCUSED_WINDOW);
         d.pack();
         d.setSize(Math.max(410,d.getWidth()),d.getHeight());
-        d.setLocationRelativeTo(parent);
+        d.setLocationRelativeTo(d.getOwner());
         d.setVisible(true);
     }
     private static <T extends JComponent> T input(T x) {

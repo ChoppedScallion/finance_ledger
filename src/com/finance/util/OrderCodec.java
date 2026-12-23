@@ -44,9 +44,17 @@ final class OrderCodec {
         StringBuilder b = new StringBuilder("# 订单号|客户|类型|补充说明|备注|下单时间|登记时间|处理人ID|处理人|状态|金额\n");
         b.append(row(o.id,o.customer,o.type,o.otherTypeDescription,o.remark,show(o.orderTime),
                 show(o.createdAt),o.handlerId,o.handler,o.status,o.amount));
-        b.append("# 时间|操作人ID|操作人|动作|原状态|新状态|说明|原值|新值\n");
-        for (Event e : o.events)
+        // 旧事件保留九列，新增的金额事件追加依据。上一次依据来自前一笔金额事件。
+        boolean sourced=o.events.stream().anyMatch(e->e.sourceType!=null);
+        b.append("# 时间|操作人ID|操作人|动作|原状态|新状态|说明|原值|新值")
+                .append(sourced?"|依据类型|依据编号":"").append('\n');
+        for (Event e : o.events) {
             b.append(row(show(e.time),e.actorId,e.actor,e.action,e.from,e.to,e.text,e.before,e.after));
+            if (e.sourceType!=null) {
+                b.setLength(b.length()-1);
+                b.append('|').append(row(e.sourceType,e.sourceReference));
+            }
+        }
         return b.toString();
     }
     private static BigDecimal price(String value) {
@@ -65,9 +73,11 @@ final class OrderCodec {
         List<Event> history = new ArrayList<>();
         OrderStatus state = null;
         BigDecimal amount = null;
-        boolean assigned = false;
+        boolean assigned = false, sourced = false;
         for (int i = 3; i < lines.length; i++) {
-            String[] a = fields(lines[i],9);
+            int width = 1+(int)lines[i].chars().filter(c->c=='|').count();
+            check(width==9 || width==11);
+            String[] a = fields(lines[i],width);
             LocalDateTime time = LocalDateTime.parse(a[0],TIME);
             Action action = Action.valueOf(a[3]);
             OrderStatus next = OrderStatusMachine.next(state,action);
@@ -79,7 +89,16 @@ final class OrderCodec {
                 check(Objects.equals(amount,old) && (value != null || action == Action.CREATE));
                 amount = value;
             } else check(old == null && value == null);
-            history.add(new Event(time,a[1],a[2],action,state,next,a[6],old,value));
+            AmountSourceType source = null;
+            String reference = "";
+            if (width==11) {
+                check(value!=null && !a[10].isBlank() && a[10].equals(a[10].strip()));
+                check(old==null ? a[6].isEmpty() : !a[6].isBlank());
+                source = AmountSourceType.valueOf(a[9]);
+                reference = a[10];
+                sourced = true;
+            } else if (value!=null) check(!sourced && a[6].isEmpty());
+            history.add(new Event(time,a[1],a[2],action,state,next,a[6],old,value,source,reference));
             state = next;
         }
         check(assigned ? !f[7].isBlank() && !f[8].isBlank() : f[7].isEmpty() && f[8].isEmpty());

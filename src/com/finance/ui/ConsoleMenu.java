@@ -48,11 +48,12 @@ public final class ConsoleMenu {
             while (true) {
                 out.println("\n1.查询订单   2.详情与流水   3.概览   4.修改密码");
                 if (role!=Role.HANDLER) out.println("5.登记订单   6.接单   7.拒单   8.取消订单");
-                if (role!=Role.CLERK) out.println("9.开始处理   10.添加处理记录   11.结单   12.挂起   13.恢复");
-                if (admin) out.println("14.维护订单金额   15.订单报表   16.导出 CSV   17.成员管理");
+                if (role!=Role.CLERK) out.println("9.开始处理   10.添加处理记录"
+                        +(admin?"   11.结单审核":"")+"   12.挂起   13.恢复");
+                if (admin) out.println("14.订单金额管理   15.订单报表   16.导出 CSV   17.成员管理");
                 int n=io.readInt("0.退出登录\n请选择：",0,17);
                 if (n==0) return;
-                if ((!admin && n>=14) || (role==Role.HANDLER && n>=5 && n<=8)
+                if ((!admin && (n==11 || n>=14)) || (role==Role.HANDLER && n>=5 && n<=8)
                         || (role==Role.CLERK && n>=9)) { out.println("请选择菜单中的操作"); continue; }
                 safely(()->run(n));
             }
@@ -71,7 +72,7 @@ public final class ConsoleMenu {
                 out.println("本月登记 "+c.total+"   其中已结单 "+c.closed+"   结单率 "+c.rate());
                 if (role==Role.ADMIN) {
                     OrderReport r=s.reportService.previewReport(month);
-                    out.println("本月登记订单金额 "+r.total+"   其中已结单金额 "+r.closed);
+                    out.println("本月登记订单约定金额合计 "+r.total+"   其中已结单约定金额合计 "+r.closed+"   "+r.missingText());
                 }
                 return;
             case 4: password(); return;
@@ -81,24 +82,58 @@ public final class ConsoleMenu {
                 String extra=type==OrderType.OTHER?io.readLine("其他类型补充说明："):"";
                 CreateOrder form=new CreateOrder(name,type,extra,OrderTime.parse(
                         io.readLine("下单时间（日期或 yyyy-MM-dd HH:mm:ss，留空为现在）：")),io.readLine("备注："));
-                String created=role==Role.ADMIN?s.orders.createAdmin(form,io.amount(true)):s.orders.create(form);
+                String created=role==Role.ADMIN?register(form):s.orders.create(form);
                 out.println("[登记成功] "+OrderText.line(s.orders.detail(created)));
                 return;
-            case 14: s.orders.price(id(),io.amount(false)); break;
+            case 6: operate(Action.ACCEPT); break;
+            case 7: operate(Action.REJECT); break;
+            case 8: operate(Action.CANCEL); break;
+            case 9: operate(Action.START); break;
+            case 10: operate(Action.NOTE); break;
+            case 12: operate(Action.HOLD); break;
+            case 13: operate(Action.RESUME); break;
+            case 11:
+                OrderAdminView review=s.orders.adminDetail(id());
+                String blocker=review.closeBlocker();
+                if (!blocker.isEmpty()) throw new BizException(blocker);
+                out.println("【结单审核】 "+review.id+"    "+review.status);
+                out.println(OrderText.review(review));
+                if (!"确认".equals(io.readLine("已核对交付流程、约定总额与依据，结单后永久只读。输入“确认”继续，其他输入取消："))) {
+                    out.println("已取消结单");
+                    return;
+                }
+                s.orders.confirmClose(review,io.readLine("结单说明（公开，勿填金额或合同编号）："));
+                break;
+            case 14: manageAmount(id()); break;
             case 15: report(); return;
             case 16: out.println("已导出 "+s.reportService.exportCsv()); return;
             case 17: members(); return;
-            default:
-                Action[] ops={Action.ACCEPT,Action.REJECT,Action.CANCEL,Action.START,Action.NOTE,
-                        Action.CLOSE,Action.HOLD,Action.RESUME};
-                Action a=ops[n-6];
-                String key=id();
-                if (!s.orders.options(key).contains(a)) throw new BizException("当前状态或处理人不允许此操作");
-                String input=a==Action.ACCEPT?handler(false):a.needsText()
-                        ?io.readLine(a==Action.NOTE?"处理记录：":a==Action.CLOSE?"结单说明：":a+"原因："):"";
-                s.orders.act(key,a,input);
+            default: throw new BizException("请选择菜单中的操作");
         }
         out.println("[完成] 操作成功");
+    }
+    private void operate(Action a) {
+        String key=id();
+        if (!s.orders.options(key).contains(a)) throw new BizException("当前状态或处理人不允许此操作");
+        String input=a==Action.ACCEPT?handler(false):a.needsText()
+                ?io.readLine(a==Action.NOTE?"处理记录：":a+"原因："):"";
+        s.orders.act(key,a,input);
+    }
+    private String register(CreateOrder form) {
+        var amount=io.amount(true);
+        if (amount==null) return s.orders.create(form);
+        return s.orders.createAdmin(form,amount,choose("金额依据",AmountSourceType.values(),false),
+                io.readLine("合同或报价编号："));
+    }
+    private void manageAmount(String key) {
+        OrderAdminView v=s.orders.adminDetail(key);
+        if (v.status.terminal()) throw new BizException("订单已结束，约定金额只读");
+        out.println(v.amount==null?"补录金额":"更正金额    原约定总额 "+v.amount+" 元    "+v.amountBasis());
+        var amount=io.amount(false);
+        AmountSourceType type=choose("金额依据",AmountSourceType.values(),false);
+        String ref=io.readLine("合同或报价编号：");
+        if (v.amount==null) s.orders.supplementAmount(key,amount,type,ref);
+        else s.orders.correctAmount(key,amount,type,ref,io.readLine("更正原因："));
     }
     private void password() {
         s.userService.changePassword(io.password("原密码："),io.password("新密码（至少 6 位）："));
@@ -137,7 +172,7 @@ public final class ConsoleMenu {
         OrderReport r=s.reportService.previewReport(period);
         out.println(OrderReport.RULE);
         out.println("登记 "+r.stats.total+"   结单率 "+r.stats.rate()+"   各状态 "+r.stats.states);
-        out.println("登记订单金额 "+r.total+"   其中已结单金额 "+r.closed+"   "+r.missingText());
+        out.println("登记订单约定金额合计 "+r.total+"   其中已结单约定金额合计 "+r.closed+"   "+r.missingText());
         r.types.forEach((k,v)->out.println(k+"  "+r.stats.types.get(k)+" 单   "+v));
         r.stats.months.forEach((k,v)->out.println(k+"   新登记订单 "+v.total+"   其中已结单 "+v.closed));
         r.stats.handlers.forEach((k,v)->out.println(k+"   处理中（含挂起） "+v.processing+"   已结单 "+v.closed));

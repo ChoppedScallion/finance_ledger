@@ -34,13 +34,19 @@ public final class OrderService {
     }
     public synchronized String create(CreateOrder form) {
         Permissions.require(uow.requireMember(),CREATE,null);
-        return insert(form,null);
+        return insert(form,null,null,"");
     }
-    public synchronized String createAdmin(CreateOrder form,BigDecimal amount) {
+    /** 仅记录客户已确认的订单总额。尚未确认时，金额、类型和编号同时留空。 */
+    public synchronized String createAdmin(CreateOrder form,BigDecimal amount,AmountSourceType type,String reference) {
         uow.requireAdmin();
-        return insert(form,amount==null ? null : normalize(amount));
+        if (amount==null && type==null && (reference==null || reference.isBlank())) return insert(form,null,null,"");
+        return insert(form,normalize(amount),type,source(type,reference));
     }
-    private String insert(CreateOrder form,BigDecimal amount) {
+    private static String source(AmountSourceType type,String reference) {
+        if (type==null) throw new BizException("请选择客户合同或已确认报价");
+        return required(reference,"合同或报价编号");
+    }
+    private String insert(CreateOrder form,BigDecimal amount,AmountSourceType type,String reference) {
         User user=uow.requireMember();
         if (form==null || form.type==null) throw new BizException("请选择订单类型");
         String customer=required(form.customer,"客户名称");
@@ -52,27 +58,38 @@ public final class OrderService {
         String id=uow.store.nextOrderId();
         if (dao.find(id)!=null) throw new BizException("订单编号重复，请核对数据");
         Order.Event first=new Order.Event(created,user.getId(),user.getUsername(),CREATE,null,
-                OrderStatus.NEW,"",null,amount);
+                OrderStatus.NEW,"",null,amount,type,reference);
         Order order=new Order(id,customer,form.type,extra,Objects.toString(form.remark,""),
                 placed,created,"","",List.of(first));
         uow.commitOrRollback(user.getUsername(),CREATE+" "+id,()->dao.save(order),()->dao.undoInsert(id));
         return id;
     }
     public synchronized void act(String id,Action action,String input) {
+        if (action==CLOSE) {
+            uow.requireAdmin();
+            throw new BizException("请先打开结单审核，核对流程和约定金额");
+        }
         if (action==PRICE || action==CREATE || action==null) throw new AuthException("请选择正确的操作入口");
-        update(id,action,input,null);
+        update(id,action,input,null,null,"");
     }
-    public synchronized void price(String id,BigDecimal value) {
+    /** 未定价订单补录与已定价订单更正分开校验，避免用补录覆盖原值。 */
+    public synchronized void supplementAmount(String id,BigDecimal value,AmountSourceType type,String reference) {
         uow.requireAdmin();
-        update(id,PRICE,"",normalize(value));
+        if (get(id).amount!=null) throw new BizException("已有约定金额，请使用更正并填写原因");
+        update(id,PRICE,"",normalize(value),type,source(type,reference));
     }
-    private void update(String id,Action action,String input,BigDecimal value) {
+    public synchronized void correctAmount(String id,BigDecimal value,AmountSourceType type,String reference,String reason) {
+        uow.requireAdmin();
+        if (get(id).amount==null) throw new BizException("尚无约定金额，请先补录");
+        update(id,PRICE,required(reason,"更正原因"),normalize(value),type,source(type,reference));
+    }
+    private void update(String id,Action action,String input,BigDecimal value,AmountSourceType type,String reference) {
         User user=uow.requireMember();
         Order o=get(id);
         Permissions.require(user,action,o);
         OrderStatus next=OrderStatusMachine.next(o.status,action);
         User assignee=null;
-        String text="";
+        String text=action==PRICE ? input : "";
         if (action==ACCEPT) {
             assignee=uow.store.getUsers().get(required(input,"处理人"));
             if (assignee==null || assignee.getRole()!=Role.HANDLER) throw new BizException("只能指派一名处理员");
@@ -81,9 +98,20 @@ public final class OrderService {
             text=required(input,action==NOTE?"处理记录":action==CLOSE?"结单说明":action+"原因");
         }
         Order.Event e=new Order.Event(LocalDateTime.now(clock).withNano(0),user.getId(),user.getUsername(),
-                action,o.status,next,text,action==PRICE?o.amount:null,value);
+                action,o.status,next,text,action==PRICE?o.amount:null,value,type,reference);
         Order updated=o.append(e,assignee);
-        uow.commitOrRollback(user.getUsername(),action+" "+id,()->dao.save(updated),()->dao.save(o));
+        String operation=action==PRICE ? (o.amount==null?"补录金额":"更正金额") : action.toString();
+        uow.commitOrRollback(user.getUsername(),operation+" "+id,()->dao.save(updated),()->dao.save(o));
+    }
+
+    /** 仅接受管理员刚刚核对的订单快照，结单说明对所有成员可见。 */
+    public synchronized void confirmClose(OrderAdminView reviewed,String explanation) {
+        uow.requireAdmin();
+        if (reviewed==null || !reviewed.stillCurrent(get(reviewed.id)))
+            throw new BizException("订单已变动，请重新打开结单审核");
+        String blocker=reviewed.closeBlocker();
+        if (!blocker.isEmpty()) throw new BizException(blocker);
+        update(reviewed.id,CLOSE,explanation,null,null,"");
     }
 
     public List<Action> options(String id) {
@@ -95,6 +123,7 @@ public final class OrderService {
             try {
                 Permissions.require(u,a,o);
                 OrderStatusMachine.next(o.status,a);
+                if (a==CLOSE && !new OrderAdminView(o).closeBlocker().isEmpty()) continue;
                 result.add(a);
             } catch (BizException ignored) { /* 当前不可用 */ }
         }

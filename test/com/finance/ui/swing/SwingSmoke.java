@@ -59,7 +59,8 @@ public final class SwingSmoke {
                 && output.contains("登记订单") && output.contains("＋ 登记订单")==(me.getRole()!=Role.HANDLER)
                 && output.contains("金额")==admin && output.contains("导出全部 CSV")==admin
                 && output.contains(marker)==admin && output.contains("星河设计")
-                && output.contains("维护金额")==admin
+                && output.contains("结单审核")==admin
+                && output.contains("订单金额管理")==admin
                 && output.contains("添加处理记录")==(me.getRole()!=Role.CLERK);
     }
 }

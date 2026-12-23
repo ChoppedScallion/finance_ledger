@@ -104,7 +104,7 @@ public final class PngReportExporter {
     }
     private void finish() throws IOException {
         box(LEFT,1067,RIGHT-LEFT,1,0,LINE);
-        text("统计口径按下单日期，结单数取其中当前已结单的订单。",LEFT,1092,362,11,false,TEXT,false);
+        text("按下单日期统计，约定总额含取消和拒单，不代表回款。",LEFT,1092,362,11,false,TEXT,false);
         text("制表人  "+report.operator,410,1092,183,11,false,TEXT,true);
         text(DATE.format(report.createdAt),599,1092,157,11,false,TEXT,true);
         g.dispose();
@@ -116,7 +116,7 @@ public final class PngReportExporter {
     private void summary() {
         OrderStats s=report.stats;
         boolean noPrice=s.total==report.missing;
-        String[] names={"登记订单","结单率","订单金额（元）","已结单金额（元）"};
+        String[] names={"登记订单","结单率","约定金额合计（元）","已结单约定金额（元）"};
         String[] values={Integer.toString(s.total),s.rate(),noPrice?"—":money(report.total),
                 report.rows.stream().noneMatch(v->v.status==OrderStatus.CLOSED && v.amount!=null)?"—":money(report.closed)};
         box(LEFT,y,712,91,16,INK);
@@ -143,7 +143,7 @@ public final class PngReportExporter {
             line+=26;
         }
         int[] w={112,72,151};
-        cells(421,y+14,w,new String[]{"类型","单数","金额（元）"},1,true);
+        cells(421,y+14,w,new String[]{"类型","单数","约定金额（元）"},1,true);
         int ty=y+44;
         for(var e:s.types.entrySet()) {
             boolean missing=report.rows.stream().noneMatch(v->v.type==e.getKey() && v.amount!=null);
@@ -211,11 +211,11 @@ public final class PngReportExporter {
                 rows.clear();
             }
             report.largest.forEach(v->rows.add(new Object[]{v.id,v.customer,v.status,money(v.amount)}));
-            table("大额订单排行 · 前十单",new String[]{"订单号","客户","状态","金额（元）"},new int[]{120,262,140,190},3,rows);
+            table("大额订单排行 · 前十单",new String[]{"订单号","客户","状态","约定金额（元）"},new int[]{120,262,140,190},3,rows);
             rows.clear();
             report.rows.forEach(v->rows.add(new Object[]{v.id,v.customer,v.type,DATE.format(v.orderTime),
                     v.handler.isEmpty()?"—":v.handler,v.status,money(v.amount)}));
-            table("订单明细",new String[]{"订单号","客户","类型","下单时间","处理人","状态","金额（元）"},
+            table("订单明细",new String[]{"订单号","客户","类型","下单时间","处理人","状态","约定金额（元）"},
                     new int[]{81,127,81,143,95,71,114},6,rows);
         }
         finish();

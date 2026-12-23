@@ -46,8 +46,8 @@ final class DashboardPanel extends MainFrame.Page {
         cards.removeAll();
         if (admin) {
             OrderReport r=s.reportService.previewReport(month);
-            cards.add(stack(10,current,period,row(card("本月登记订单金额合计",money(r.total),INK),
-                    card("其中已结单金额合计",money(r.closed),PLUS))));
+            cards.add(stack(10,current,period,row(card("本月登记订单约定金额合计",money(r.total),INK),
+                    card("其中已结单约定金额合计",money(r.closed),PLUS),card("本月未填金额订单",r.missing,INK))));
         } else cards.add(stack(10,current,period));
         trend.update(first.minusMonths(5),s.reportService.counts(new Range(first.minusMonths(5),today)));
         OrdersPanel.showRows(recent,s.orders.query(null,null,null,null,null),8);

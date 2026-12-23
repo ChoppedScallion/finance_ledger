@@ -14,6 +14,7 @@ import java.time.*;
 import java.util.*;
 import java.util.stream.Stream;
 import static com.finance.entity.Action.*;
+import static com.finance.entity.AmountSourceType.*;
 import static com.finance.entity.OrderStatus.*;
 import static com.finance.entity.OrderType.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -112,8 +113,11 @@ public final class StartupTest {
         }
     }
     private static void boundaries() {
+        invalid("无金额不得孤立存依据",()->orders.createAdmin(form("甲",null),null,CONTRACT,"HT"));
+        invalid("首次金额必须选依据",()->orders.createAdmin(form("甲",null),num("1"),null,"HT"));
+        invalid("首次编号必填",()->orders.createAdmin(form("甲",null),num("1"),CONTRACT,"  "));
         for (String raw:List.of("0","-1","0.004","99999999999.995"))
-            invalid("拒绝 "+raw,()->orders.createAdmin(form("甲",null),num(raw)));
+            invalid("拒绝 "+raw,()->orders.createAdmin(form("甲",null),num(raw),CONTRACT,"HT-PRIVATE"));
         for (String[] pair:new String[][]{{"123.456","123.46"},{"123.454","123.45"},{"0.005","0.01"},
                 {"99999999999.994","99999999999.99"}})
             check("舍入 "+pair[0],Money.normalize(num(pair[0])).equals(num(pair[1])));
@@ -139,9 +143,10 @@ public final class StartupTest {
     }
     private static void isolation(String name) {
         login(name);
-        denied(name+" 禁止金额登记",()->orders.createAdmin(form("伪造",null),num(SENTINEL)));
+        denied(name+" 禁止金额登记",()->orders.createAdmin(form("伪造",null),num(SENTINEL),CONTRACT,"HT-PRIVATE"));
         denied(name+" 禁止金额详情",()->orders.adminDetail(id));
-        denied(name+" 禁止维护金额",()->orders.price(id,num("2")));
+        denied(name+" 禁止补录",()->orders.supplementAmount(id,num("2"),CONTRACT,"HT"));
+        denied(name+" 禁止更正",()->orders.correctAmount(id,num("2"),CONTRACT,"HT","更正"));
         denied(name+" 禁止金额操作绕过",()->orders.act(id,PRICE,"2"));
         denied(name+" 禁止成员检索",()->users.searchUsers(""));
         denied(name+" 禁止新增成员",()->users.createUserByAdmin("x",PASS,Role.ADMIN));
@@ -158,6 +163,7 @@ public final class StartupTest {
         check(name+" 查询仅公共类型",orders.query(null,null,null,null,null).stream().allMatch(o->o.getClass()==OrderPublicView.class));
         String text=OrderText.detail(v)+OrderText.line(v);
         check(name+" 金额哨兵、金额流水均不可见",!text.contains(SENTINEL) && !text.contains("金额")
+                && !text.contains("PRIVATE") && !orders.options(id).contains(PRICE)
                 && v.history.stream().noneMatch(e->e.action==PRICE));
         check(name+" 数量概览可用",reports.counts(MONTH).total>0);
     }
@@ -182,55 +188,89 @@ public final class StartupTest {
         login("boss");
         noChange(id,START,""); noChange(id,CLOSE,"说明"); noChange(id,REJECT,""); noChange(id,CANCEL,"");
         for (String target:List.of("",boss.getId(),clerk.getId(),"无效")) noChange(id,ACCEPT,target);
-        orders.price(id,num("123.456"));
+        invalid("未登记金额不能更正",()->orders.correctAmount(id,num("1"),CONTRACT,"HT","笔误"));
+        invalid("补录必须选择依据",()->orders.supplementAmount(id,num("2"),null,"HT"));
+        invalid("补录必须填写编号",()->orders.supplementAmount(id,num("2"),CONTRACT," "));
+        orders.supplementAmount(id,num("123.456"),CONTRACT," HT-PRIVATE|1 ");
+        invalid("不能重复补录",()->orders.supplementAmount(id,num("9"),CONTRACT,"HT"));
+        invalid("更正必须有原因",()->orders.correctAmount(id,num("9"),CONTRACT,"HT"," "));
+        invalid("更正必须有依据",()->orders.correctAmount(id,num("9"),null,"HT","笔误"));
+        invalid("更正必须有编号",()->orders.correctAmount(id,num("9"),CONTRACT,"","笔误"));
+        check("补录不改变状态，失败不追加记录",orders.adminDetail(id).status==NEW
+                && orders.adminDetail(id).lines().size()==2 && orders.adminDetail(id).amountSourceReference.equals("HT-PRIVATE|1"));
         check("待接单补录并舍入",orders.adminDetail(id).amount.equals(num("123.46")));
         login("clerk01"); orders.act(id,ACCEPT,h1.getId());
         denied("接单员禁止取消已接单",()->orders.act(id,CANCEL,"原因"));
         denied("接单员禁止开始处理",()->orders.act(id,START,""));
         protect();
         noChange(id,ACCEPT,h2.getId()); noChange(id,CLOSE,"说明");
-        orders.price(id,num("200"));
+        orders.correctAmount(id,num("200"),CONFIRMED_QUOTATION,"Q-PRIVATE","笔误-PRIVATE");
+        check("更正前后依据可追溯",OrderText.detail(orders.adminDetail(id)).contains("客户合同 HT-PRIVATE|1 → 已确认报价 Q-PRIVATE"));
         check("已接单金额流水",orders.adminDetail(id).lines().toString().contains("123.46 → 200.00"));
         login("handler02"); denied("非本人不可开始",()->orders.act(id,START,""));
         login("handler01"); orders.act(id,START,""); noChange(id,NOTE," "); noChange(id,HOLD,""); noChange(id,CLOSE,"");
+        login("boss");
+        invalid("缺少处理记录禁止结单",()->orders.confirmClose(orders.adminDetail(id),"完成"));
+        check("无处理记录不提供结单",!orders.options(id).contains(CLOSE));
+        login("handler01");
         orders.act(id,NOTE,"<记录>&\n完成第一步");
         login("clerk01");
         for (Action a:List.of(NOTE,CLOSE,HOLD,CANCEL)) denied("接单员禁止"+a,()->orders.act(id,a,"理由"));
         login("handler02");
         for (Action a:List.of(NOTE,CLOSE,HOLD)) denied("非本人禁止"+a,()->orders.act(id,a,"理由"));
-        protect(); orders.price(id,num("300"));
+        protect(); orders.correctAmount(id,num("300"),CONTRACT,"HT-PRIVATE2","补充合同");
         check("处理中金额维护",orders.adminDetail(id).amount.equals(num("300.00")));
         login("handler01"); orders.act(id,HOLD,"等待确认");
-        noChange(id,CLOSE,"说明"); protect(); orders.price(id,num(SENTINEL));
+        noChange(id,CLOSE,"说明"); protect(); orders.correctAmount(id,num(SENTINEL),CONFIRMED_QUOTATION,"=<Q-PRIVATE>","修订-PRIVATE");
         check("挂起维护及处理中统计",orders.adminDetail(id).amount.equals(num(SENTINEL))
                 && reports.counts(MONTH).processing==1 && reports.counts(MONTH).handlers.get("handler01").processing==1);
+        invalid("管理员不能结清挂起订单",()->orders.confirmClose(orders.adminDetail(id),"完成"));
         isolation("clerk01"); isolation("handler02");
         denied("非本人禁止恢复",()->orders.act(id,RESUME,""));
-        login("handler01"); orders.act(id,RESUME,""); orders.act(id,NOTE,"继续处理"); orders.act(id,CLOSE,"验收完成");
+        login("handler01"); orders.act(id,RESUME,""); orders.act(id,NOTE,"继续处理");
+        check("被指派人看不到结单",!orders.options(id).contains(CLOSE));
+        denied("被指派人不能直接结单",()->orders.act(id,CLOSE,"已交付"));
+        login("boss");
+        check("管理员可以审核已交付订单",orders.options(id).contains(CLOSE));
+        OrderAdminView review=orders.adminDetail(id);
+        noChange(id,CLOSE,"绕过审核");
+        invalid("结单必须填写说明",()->orders.confirmClose(review,"  "));
+        login("handler01");
+        denied("已有管理员快照也不能越权",()->orders.confirmClose(review,"已交付"));
+        login("boss");
+        orders.confirmClose(review,"验收完成");
+        invalid("不得重复提交审核",()->orders.confirmClose(review,"重复"));
+        login("handler01");
         v=orders.detail(id);
         check("接单人和时间",v.accepted.actor.equals("clerk01") && v.accepted.time.equals(NOW));
         check("开始处理人与时间",v.started.actor.equals("handler01") && v.started.time.equals(NOW));
         check("记录追加与快照",v.records.size()==2 && v.records.get(1).actorId.equals(h1.getId())
                 && v.records.get(1).time.equals(NOW) && v.records.get(1).text.equals("继续处理"));
-        check("结单人和说明",v.closed.actor.equals("handler01") && v.closed.text.equals("验收完成") && v.closed.time.equals(NOW));
+        check("结单人和说明",v.closed.actor.equals("boss") && v.closed.text.equals("验收完成") && v.closed.time.equals(NOW));
         check("主流程历史完整",v.history.size()==8 && v.closed.from==PROCESSING && v.closed.to==CLOSED);
         login("boss");
         check("含四次维护的完整流水",orders.adminDetail(id).lines().size()==12);
         for (Action a:List.of(ACCEPT,START,CLOSE,CANCEL,NOTE,REJECT,HOLD,RESUME)) noChange(id,a,h2.getId());
-        invalid("已结单禁止维护金额",()->orders.price(id,num("1")));
+        invalid("已结单禁止更正金额",()->orders.correctAmount(id,num("1"),CONTRACT,"HT","笔误"));
     }
-private static void branches() throws Exception {
-        String reject=orders.createAdmin(new CreateOrder("+拒单",OTHER,"第二种",NOV.atTime(10,0),"备注"),num("123.456"));
+    private static void branches() throws Exception {
+        String reject=orders.createAdmin(new CreateOrder("+拒单",OTHER,"第二种",NOV.atTime(10,0),"备注"),num("123.456"),CONTRACT,"HT-PRIVATE");
+        check("首次录入依据与操作人",orders.adminDetail(reject).amountSourceType==CONTRACT
+                && orders.adminDetail(reject).amountRecordedBy.equals("boss") && orders.adminDetail(reject).amountRecordedAt.equals(NOW));
         check("管理员登记舍入",orders.adminDetail(reject).amount.equals(num("123.46")));
         orders.act(reject,REJECT,"无法受理");
         check("拒单留痕",orders.detail(reject).stopped.text.equals("无法受理"));
         noChange(reject,ACCEPT,h1.getId()); noChange(reject,REJECT,"再拒单");
-        invalid("已拒单禁止维护金额",()->orders.price(reject,num("1")));
-        String cancel=orders.createAdmin(form("-取消",NOV.plusDays(29).atTime(23,59,59)),num("100"));
+        invalid("已拒单禁止更正金额",()->orders.correctAmount(reject,num("1"),CONTRACT,"HT","笔误"));
+        String cancel=orders.createAdmin(form("-取消",NOV.plusDays(29).atTime(23,59,59)),num("100"),CONTRACT,"HT-PRIVATE");
         login("clerk01"); orders.act(cancel,CANCEL,"客户取消");
         login("boss"); noChange(cancel,CANCEL,"重复"); noChange(cancel,ACCEPT,h1.getId());
-        invalid("已取消禁止维护金额",()->orders.price(cancel,num("1")));
-        String blank=orders.create(form("未填",NOV.plusDays(12).atTime(12,0)));
+        invalid("已取消禁止更正金额",()->orders.correctAmount(cancel,num("1"),CONTRACT,"HT","笔误"));
+        String blank=orders.createAdmin(form("未填",NOV.plusDays(12).atTime(12,0)),null,null,"");
+        check("无金额也能登记",orders.adminDetail(blank).amountRecordedAt==null);
+        login("clerk01");
+        check("首次录入依据不泄露",!OrderText.detail(orders.detail(reject)).contains("PRIVATE"));
+        login("boss");
         check("非其他类型清空补充说明",orders.detail(blank).otherTypeDescription.isEmpty());
         for (OrderStatus target:List.of(ACCEPTED,PROCESSING,ON_HOLD)) {
             String key=orders.create(form("旁路",null));
@@ -243,10 +283,23 @@ private static void branches() throws Exception {
         }
         String key=orders.create(form("管理代办",null));
         orders.act(key,ACCEPT,h2.getId()); orders.act(key,START,"");
-        orders.act(key,NOTE,"管理员记录"); orders.act(key,CLOSE,"兜底");
+        OrderAdminView prior=orders.adminDetail(key);
+        orders.act(key,NOTE,"管理员记录");
+        invalid("已记录但无金额不能结单",()->orders.confirmClose(orders.adminDetail(key),"完成"));
+        check("缺金额无结单选项",!orders.options(key).contains(CLOSE));
+        orders.supplementAmount(key,num("9"),CONTRACT,"HT");
+        OrderAdminView priced=orders.adminDetail(key);
+        orders.correctAmount(key,num("9"),CONTRACT,"HT2","更正编号");
+        invalid("依据变化必须重新审核",()->orders.confirmClose(priced,"完成"));
+        invalid("不可使用早期记录",()->orders.confirmClose(prior,"完成"));
+        OrderAdminView beforeNote=orders.adminDetail(key);
+        orders.act(key,NOTE,"交付完成");
+        invalid("新增记录后必须重新审核",()->orders.confirmClose(beforeNote,"完成"));
+        orders.confirmClose(orders.adminDetail(key),"兜底");
         OrderPublicView v=orders.detail(key);
         check("代办不改归属",v.handler.equals("handler02") && v.closed.actor.equals("boss")
                 && v.records.get(0).actor.equals("boss") && v.started.actor.equals("boss"));
+        invalid("结单后不得补录",()->orders.supplementAmount(key,num("9"),CONTRACT,"HT"));
         users.deleteUser(h2.getId());
         check("删除后保留处理人",orders.detail(key).handler.equals("handler02"));
         invalid("历史用户名不复用",()->users.createUserByAdmin("handler02",PASS,Role.CLERK));
@@ -275,6 +328,8 @@ private static void branches() throws Exception {
         check("重复导出保留旧图",!pictures.equals(reports.generateImages(MONTH)) && Files.exists(pictures.get(0)));
         String web=Files.readString(html), sheet=Files.readString(csv);
         check("HTML 生成且含金额与补充说明",web.contains(SENTINEL) && web.contains("加印|蓝\\色") && web.contains(OrderReport.RULE));
+        check("HTML 依据转义",web.contains("已确认报价 =&lt;Q-PRIVATE&gt;") && !web.contains("<Q-PRIVATE>"));
+        check("CSV 依据列和公式防护",sheet.contains("合同或报价编号") && sheet.contains("'=<Q-PRIVATE>"));
         check("HTML 转义",!web.contains("<script>") && web.contains("&lt;script&gt;") && web.contains("&lt;记录&gt;&amp;"));
         check("报表不覆盖",!html.equals(reports.generateReport(MONTH)) && Files.exists(html));
         check("CSV 含 BOM、双时间和金额",sheet.startsWith("\uFEFF订单号") && sheet.contains(SENTINEL)
@@ -294,11 +349,14 @@ private static void branches() throws Exception {
         OrderAdminView v=orders.adminDetail(id);
         check("重启状态和处理记录",v.status==CLOSED && v.records.size()==2 && v.records.get(0).text.contains("\n"));
         check("重启金额与流水",history.equals(v.lines()) && v.amount.equals(num(SENTINEL)));
+        check("重启保留依据、操作者及原因",v.amountSourceType==CONFIRMED_QUOTATION
+                && v.amountSourceReference.equals("=<Q-PRIVATE>") && v.amountRecordedBy.equals("boss")
+                && v.amountRecordedAt.equals(NOW) && v.lines().toString().contains("修订-PRIVATE"));
         check("重启双时间与特殊字符",v.orderTime.equals(NOV.atStartOfDay()) && v.createdAt.equals(NOW)
                 && v.otherTypeDescription.equals("加印|蓝\\色"));
         Path log=data.resolve("operation.log"), seq=data.resolve("sequence.txt");
         String original=Files.readString(log), serial=Files.readString(seq);
-        check("操作日志有操作人且无数值",original.contains("handler01 | 结单 "+id) && !original.contains(SENTINEL));
+        check("操作日志有操作人且无数值",original.contains("boss | 结单 "+id) && !original.contains(SENTINEL) && !original.contains("PRIVATE"));
         Files.writeString(log,"模拟并发变动");
         invalid("写入冲突拒绝提交",()->orders.create(form("回滚",null)));
         check("内存与序号回滚",orders.query(null,null,null,null,null).size()==count && serial.equals(Files.readString(seq)));
@@ -338,6 +396,8 @@ private static void branches() throws Exception {
         check("检测旧文件且不改写",damaged(other) && Files.readString(marker).equals("原样保留"));
         Path target=data.resolve("orders/"+id+".txt");
         String raw=Files.readString(target);
+        check("旧版无金额结单保留原处理员及结单状态",AmountCodecSmoke.legacyClosed());
+        check("旧单更正可读，拒绝无原因、无编号、未确认报价等错误格式",AmountCodecSmoke.verify());
         Files.writeString(target,"残缺");
         check("识别损坏且保留现场",damaged(data) && Files.readString(target).equals("残缺"));
         Files.writeString(target,raw);
@@ -346,11 +406,11 @@ private static void branches() throws Exception {
     private static void interfaces() throws Exception {
         try (Services s=Services.boot(root)) {
             s.userService.login("boss",PASS);
-            String current=s.orders.createAdmin(form("星河设计",null),num(SENTINEL));
+            String current=s.orders.createAdmin(form("星河设计",null),num(SENTINEL),CONTRACT,"HT-PRIVATE");
             s.orders.act(current,ACCEPT,h1.getId());
             s.orders.act(current,START,"");
             s.orders.act(current,NOTE,"样稿已确认");
-            String pending=s.orders.createAdmin(new CreateOrder("云杉工坊",URGENT,"",null,"优先安排"),num("5280"));
+            String pending=s.orders.createAdmin(new CreateOrder("云杉工坊",URGENT,"",null,"优先安排"),num("5280"),CONTRACT,"HT-PRIVATE");
             s.userService.logout();
             for (String name:List.of("clerk01","handler01","boss")) {
                 String input="1\n"+name+"\n"+PASS+"\n2\n"+id+"\n3\n1\n2025.11.1\n2025-11-30\n0\n\n0\n0\n0\n0\n";
@@ -359,19 +419,37 @@ private static void branches() throws Exception {
                 String text=buffer.toString("UTF-8");
                 boolean admin=name.equals("boss");
                 check("控制台菜单、查询、详情与概览 "+name,text.contains("操作流水") && text.contains("共 4 单")
-                        && text.contains(SENTINEL)==admin && text.contains("金额")==admin && text.contains("导出")==admin);
+                        && text.contains(SENTINEL)==admin && text.contains("金额")==admin && text.contains("PRIVATE")==admin && text.contains("导出")==admin);
                 User me=s.userService.login(name,PASS);
                 check("Swing 页面与权限 "+name,SwingSmoke.verify(s,me,SENTINEL,root));
                 s.userService.logout();
             }
+            String changes="1\nboss\n"+PASS+"\n14\n"+pending+"\n5999.5\n2\nQ-TEST\n修订\n0\n0\n";
+            new ConsoleMenu(s,new ByteArrayInputStream(changes.getBytes(UTF_8)),new PrintStream(new ByteArrayOutputStream())).start();
+            s.userService.login("boss",PASS);
+            check("控制台更正约定金额及依据",s.orders.adminDetail(pending).amount.equals(num("5999.50"))
+                    && s.orders.adminDetail(pending).amountSourceReference.equals("Q-TEST"));
+            s.userService.logout();
             String script="1\nclerk01\n"+PASS+"\n6\n"+pending+"\n1\n0\n1\nhandler01\n"+PASS
-                    +"\n9\n"+pending+"\n10\n"+pending+"\n已复核\n11\n"+pending+"\n已完成\n0\n0\n";
+                    +"\n9\n"+pending+"\n10\n"+pending+"\n已复核\n11\n0\n0\n";
             ByteArrayOutputStream output=new ByteArrayOutputStream();
             new ConsoleMenu(s,new ByteArrayInputStream(script.getBytes(UTF_8)),new PrintStream(output,true,"UTF-8")).start();
             s.userService.login("boss",PASS);
+            String handlerOutput=output.toString("UTF-8");
+            check("控制台处理员不能输入隐藏菜单结单",s.orders.detail(pending).status==PROCESSING
+                    && !handlerOutput.contains("11.结单") && !handlerOutput.contains("金额")
+                    && handlerOutput.contains("请选择菜单中的操作"));
+            s.userService.logout();
+            String close="1\nboss\n"+PASS+"\n11\n"+pending+"\n取消\n11\n"+pending+"\n确认\n已完成\n0\n0\n";
+            output.reset();
+            new ConsoleMenu(s,new ByteArrayInputStream(close.getBytes(UTF_8)),new PrintStream(output,true,"UTF-8")).start();
+            String adminOutput=output.toString("UTF-8");
+            check("控制台可核对记录、金额依据并取消",adminOutput.contains("已取消结单")
+                    && adminOutput.contains("已复核") && adminOutput.contains("5999.50") && adminOutput.contains("Q-TEST"));
+            s.userService.login("boss",PASS);
             OrderAdminView done=s.orders.adminDetail(pending);
             check("控制台跨角色接单到结单",done.status==CLOSED && done.records.size()==1
-                    && done.closed.actor.equals("handler01") && !output.toString("UTF-8").contains("金额"));
+                    && done.closed.actor.equals("boss") && done.closed.text.equals("已完成"));
             check("当月在办订单仍可查看",s.orders.adminDetail(current).amount.equals(num(SENTINEL)));
         }
     }

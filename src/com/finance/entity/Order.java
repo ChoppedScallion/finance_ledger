@@ -20,9 +20,19 @@ public final class Order {
         public final Action action;
         public final OrderStatus from, to;
         public final BigDecimal before, after;
+        public final AmountSourceType sourceType;
+        public final String sourceReference;
 
         public Event(LocalDateTime time, String actorId, String actor, Action action,
                      OrderStatus from, OrderStatus to, String text, BigDecimal before, BigDecimal after) {
+            this(time,actorId,actor,action,from,to,text,before,after,null,"");
+        }
+
+        public Event(LocalDateTime time, String actorId, String actor, Action action,
+                     OrderStatus from, OrderStatus to, String text, BigDecimal before, BigDecimal after,
+                     AmountSourceType sourceType, String sourceReference) {
+            this.sourceType = sourceType;
+            this.sourceReference = sourceReference;
             this.time = time;
             this.actorId = actorId;
             this.actor = actor;

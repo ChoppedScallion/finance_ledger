@@ -22,11 +22,13 @@ public final class CsvExporter {
         Path temp=Files.createTempFile(dir,".orders-",".tmp");
         try {
             try (BufferedWriter out=Files.newBufferedWriter(temp)) {
-                out.write("\uFEFF订单号,客户名称,订单类型,其他类型补充说明,订单金额,状态,下单时间,登记时间,接单人,接单时间,处理人,开始处理时间,结单时间,结单说明,拒单/取消原因,创建人,备注,结单人,拒单/取消人,拒单/取消时间\r\n");
+                out.write("\uFEFF订单号,客户名称,订单类型,其他类型补充说明,订单约定金额,金额依据,合同或报价编号,金额录入时间,金额录入人,状态,下单时间,登记时间,接单人,接单时间,处理人,开始处理时间,结单时间,结单说明,拒单/取消原因,创建人,备注,结单人,拒单/取消人,拒单/取消时间\r\n");
                 for (OrderAdminView v:rows) {
                     StringJoiner row=new StringJoiner(",");
                     for (String field:new String[]{v.id,v.customer,v.type.toString(),v.otherTypeDescription,
-                            Objects.toString(v.amount,""),v.status.toString(),show(v.orderTime),show(v.createdAt),
+                            Objects.toString(v.amount,""),v.amountSourceType==null?v.amountBasis():v.amountSourceType.toString(),
+                            v.amountSourceReference,v.amountRecordedAt==null?"":show(v.amountRecordedAt),v.amountRecordedBy,
+                            v.status.toString(),show(v.orderTime),show(v.createdAt),
                             v.accepted==null?"":v.accepted.actor,v.accepted==null?"":show(v.accepted.time),
                             v.handler,v.started==null?"":show(v.started.time),v.closed==null?"":show(v.closed.time),
                             v.closed==null?"":v.closed.text,v.stopped==null?"":v.stopped.text,v.creator,v.remark,

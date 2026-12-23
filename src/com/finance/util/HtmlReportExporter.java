@@ -78,14 +78,14 @@ public final class HtmlReportExporter {
                 .append(r.range.first).append(" 至 ").append(r.range.last)
                 .append("　·　登记 ").append(c.total).append(" 单　·　其中已结单 ").append(c.closed)
                 .append(" 单<br>").append(OrderReport.RULE).append("</header><div class='metrics'>");
-        metric(out,"登记订单金额合计",r.total,"rate");
-        metric(out,"其中已结单金额合计",r.closed,"complete");
+        metric(out,"区间登记订单约定金额合计",r.total,"rate");
+        metric(out,"区间登记订单中已结单约定金额合计",r.closed,"complete");
         out.append("<div>结单率<strong>").append(c.rate()).append("</strong></div></div><aside>")
                 .append(r.missingText()).append(" 处理中含挂起订单。</aside><div class='pair'>");
         table(out,"当前状态","区间订单状态","数量");
         c.states.forEach((k,v)->row(out,k,v));
         endTable(out,false,2);
-        table(out,"订单类型","类型","数量","金额");
+        table(out,"订单类型","类型","数量","约定金额");
         r.types.forEach((k,v)->row(out,k,c.types.get(k),v));
         endTable(out,false,3);
         table(out,"处理人","姓名","处理中","已结单");
@@ -95,17 +95,17 @@ public final class HtmlReportExporter {
         c.months.forEach((k,v)->row(out,k,v.total,v.closed));
         endTable(out,c.months.isEmpty(),3);
         out.append("</div>");
-        table(out,"大额订单排行 · 前十单","订单号","客户名称","订单金额","当前状态");
+        table(out,"大额订单排行 · 前十单","订单号","客户名称","约定金额","当前状态");
         for (OrderAdminView v:r.largest) row(out,v.id,v.customer,v.amount,v.status);
         endTable(out,r.largest.isEmpty(),4);
-        table(out,"订单明细","订单号","客户","类型及补充说明","下单时间 / 登记时间","备注及处理记录","状态","金额");
+        table(out,"订单明细","订单号","客户","类型及补充说明","下单时间 / 登记时间","备注及处理记录","状态","约定金额","金额依据及编号");
         for (OrderAdminView v:r.rows) {
             StringBuilder notes=new StringBuilder(v.remark);
             v.records.forEach(e->notes.append("\n").append(TIME.format(e.time)).append(" ").append(e.actor).append("  ").append(e.text));
             row(out,v.id,v.customer,v.type+"\n"+v.otherTypeDescription,TIME.format(v.orderTime)+"\n"+TIME.format(v.createdAt),
-                    notes,v.status,v.amount);
+                    notes,v.status,v.amount,v.amountBasis());
         }
-        endTable(out,r.rows.isEmpty(),7);
+        endTable(out,r.rows.isEmpty(),8);
         return out.append("<footer>生成人　").append(text(r.operator)).append("　生成时间　")
                 .append(TIME.format(r.createdAt)).append("</footer></main></body></html>").toString();
     }
