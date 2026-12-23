@@ -15,7 +15,7 @@ public final class Permissions {
                     || (action==Action.CANCEL && order.status==OrderStatus.NEW)) return;
         } else if (order!=null && u.getId().equals(order.handlerId)) {
             switch (action) {
-                case START: case NOTE: case CLOSE: case HOLD: case RESUME: return;
+                case START: case NOTE: case HOLD: case RESUME: return;
                 default: break;
             }
         }
